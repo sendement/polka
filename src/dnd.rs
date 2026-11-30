@@ -27,7 +27,7 @@ use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 
-const URIS: &str = "text/uri-list";
+pub(crate) const URIS: &str = "text/uri-list";
 /// The files through xdg-desktop-portal: a key a sandboxed program (a
 /// Flatpak's Telegram, say) trades for paths it may open. (A plain path
 /// it can't reach reads as an empty file.) The older name too.
@@ -74,6 +74,8 @@ enum Cmd {
 pub struct Dnd {
     cmd: Sender<Cmd>,
     pub events: Receiver<Ev>,
+    /// On X11: its own way of starting drags.
+    x11: Option<crate::dnd_x11::Hook>,
 }
 
 /// Wakes the Wayland thread for a command.
@@ -154,7 +156,14 @@ impl Dnd {
         let _ = ACTIVATION.set(st.activation.is_some());
         let _ = WAKER.set(Waker { tx: cmd.clone(), pipe: Mutex::new(wake_w) });
         std::thread::Builder::new().name("polka-dnd".into()).spawn(move || run(conn, queue, st, cmd_rx, wake_r)).ok()?;
-        Some(Self { cmd, events })
+        Some(Self { cmd, events, x11: None })
+    }
+
+    /// Hook into an X11 window (its Xlib display and id).
+    pub fn new_x11(display: *mut std::ffi::c_void, window: u32, ctx: egui::Context) -> Option<Self> {
+        let (events, hook) = crate::dnd_x11::new(display, window, ctx)?;
+        let (cmd, _) = crossbeam_channel::unbounded();
+        Some(Self { cmd, events, x11: Some(hook) })
     }
 
     /// Hand the files to the system's drag. Started while still over the
@@ -162,6 +171,9 @@ impl Dnd {
     /// window draws its own stack meanwhile, and the compositor says where
     /// the pointer is, other windows on top of ours included.
     pub fn start(&self, files: Vec<PathBuf>, icon: Option<Icon>, over_us: bool) {
+        if let Some(h) = &self.x11 {
+            return h.start(files, icon, over_us);
+        }
         match WAKER.get() {
             Some(w) => w.send(Cmd::Start(files, icon, over_us)),
             None => {
@@ -194,7 +206,7 @@ impl Dnd {
                 }
             }
         });
-        (Self { cmd, events }, ev_tx, out)
+        (Self { cmd, events, x11: None }, ev_tx, out)
     }
 }
 
@@ -394,7 +406,7 @@ impl State {
 }
 
 /// file:// URIs for a uri-list (percent-encoded).
-fn uri_list(files: &[PathBuf]) -> String {
+pub(crate) fn uri_list(files: &[PathBuf]) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut out = String::new();
     for f in files {
@@ -648,7 +660,7 @@ impl Dispatch<WlDataSource, Source> for State {
 }
 
 /// xdg-desktop-portal's FileTransfer.
-mod portal {
+pub(crate) mod portal {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::OnceLock;

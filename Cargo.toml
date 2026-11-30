@@ -1,6 +1,6 @@
 [package]
 name = "polka"
-version = "0.69.0"
+version = "0.69.1"
 edition = "2024"
 license = "MIT"
 description = "Gamepad-first dual-pane file manager"
@@ -81,6 +81,8 @@ alacritty_terminal = "0.26.0"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
+x11rb = { version = "0.13", features = ["shape"] }
+x11-dl = "2.21"
 # raster-images: SVG icons that wrap a PNG (Windows-look themes) draw.
 resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
 # The torrent client: its engine, and the runtime it runs on.

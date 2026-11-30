@@ -6,6 +6,7 @@ mod convert;
 mod convert_ui;
 mod diagnose;
 mod dnd;
+mod dnd_x11;
 mod drives;
 mod elevate;
 mod fan;
@@ -134,8 +135,8 @@ fn main() -> eframe::Result {
             fm1::serve(app.msg_tx.clone(), cc.egui_ctx.clone());
             use raw_window_handle::HasDisplayHandle;
             app.sys_clip = Some(egui_winit::clipboard::Clipboard::new(cc.display_handle().ok().map(|h| h.as_raw())));
-            // Drag and drop with other programs: Wayland only (X11 drops come
-            // through winit).
+            // Drag and drop with other programs: our own on Wayland and X11 (drops
+            // straight to the window still come through winit).
             use raw_window_handle::{HasWindowHandle, RawDisplayHandle, RawWindowHandle};
             if let (Ok(d), Ok(w)) = (cc.display_handle(), cc.window_handle()) {
                 if let (RawDisplayHandle::Wayland(d), RawWindowHandle::Wayland(w)) = (d.as_raw(), w.as_raw()) {
@@ -154,6 +155,11 @@ fn main() -> eframe::Result {
                         });
                     }
                     log::line(format!("drag and drop with other programs: {}", if app.dnd.is_some() { "on" } else { "unavailable" }));
+                }
+                if let (RawDisplayHandle::Xlib(d), RawWindowHandle::Xlib(w)) = (d.as_raw(), w.as_raw()) {
+                    let display = d.display.map_or(std::ptr::null_mut(), |p| p.as_ptr());
+                    app.dnd = dnd::Dnd::new_x11(display, w.window as u32, cc.egui_ctx.clone());
+                    log::line(format!("drag and drop with other programs (X11): {}", if app.dnd.is_some() { "on" } else { "unavailable" }));
                 }
             }
             Ok(Box::new(app))

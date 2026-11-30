@@ -4825,7 +4825,7 @@ dependencies = [
 
 [[package]]
 name = "polka"
-version = "0.69.0"
+version = "0.69.1"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -4901,6 +4901,8 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "x11-dl",
+ "x11rb",
  "xz2",
  "zbus",
  "zip",
