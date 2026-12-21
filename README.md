@@ -434,6 +434,9 @@ org.freedesktop.impl.portal.FileChooser=polka;gtk
 
 then `systemctl --user restart xdg-desktop-portal`. Without that line nothing changes.
 
+Qt programs draw their own window unless the platform theme passes dialogs on: with qtengine, put
+`"dialogTheme": "xdgdesktopportal"` under `"misc"` in `~/.config/qtengine/config.json`.
+
 | | Gamepad | Keyboard |
 |---|---|---|
 | Choose the file, open the folder | ✕ / A | Enter |

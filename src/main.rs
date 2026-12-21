@@ -109,9 +109,9 @@ fn main() -> eframe::Result {
     // A dialog floats over its program, but Hyprland sizes it as a tile (it
     // hears of the program a moment too late): held to its size at first.
     let dialog = pick.as_ref().is_some_and(|a| a.parent.is_some());
-    let mut viewport = egui::ViewportBuilder::default();
+    let mut viewport = egui::ViewportBuilder::default().with_min_inner_size([520.0, 360.0]);
     if dialog {
-        viewport = viewport.with_max_inner_size([960.0, 640.0]);
+        viewport = viewport.with_min_inner_size([960.0, 640.0]).with_max_inner_size([960.0, 640.0]);
     }
     let options = eframe::NativeOptions {
         viewport: viewport
@@ -119,7 +119,6 @@ fn main() -> eframe::Result {
             // The window matches its .desktop file (and icon) by this.
             .with_app_id(std::env::var("FLATPAK_ID").unwrap_or_else(|_| "polka".into()))
             .with_inner_size(if pick.is_some() { [960.0, 640.0] } else { [1100.0, 700.0] })
-            .with_min_inner_size([520.0, 360.0])
             // Without the desktop's title bar Polka's top bar serves.
             .with_decorations(config::Config::load().system_titlebar),
         // No waiting for the display in eglSwapBuffers: on Wayland a window
@@ -148,6 +147,7 @@ fn main() -> eframe::Result {
                 let ctx = cc.egui_ctx.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(700));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(520.0, 360.0)));
                     ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY));
                 });
             }
