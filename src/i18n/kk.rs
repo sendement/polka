@@ -743,4 +743,7 @@ pub const T: &[(&str, &str)] = &[
     ("Wine couldn't start", "Wine іске қосылмады"),
     ("This repack's installer has no unarc.dll: it isn't unpacked this way", "Бұл репак орнатқышында unarc.dll жоқ: оны бұлай ашу мүмкін емес"),
     ("Unpacked, but %n of the files the repack lists are missing", "Ашылды, бірақ репак тізіміндегі %n файл жетіспейді"),
+    ("Choose a place on the disk, not inside an archive", "Мұрағат ішінен емес, дискіден орын таңдаңыз"),
+    ("Type a file name", "Файл атын енгізіңіз"),
+    ("Can't write to this folder", "Бұл қалтаға жазу мүмкін емес"),
 ];

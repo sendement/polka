@@ -259,7 +259,9 @@ pub struct Lift {
 impl Lift {
     /// A place's buttons as they show now.
     fn shown(&self, cfg: &Config, zone: Zone) -> Vec<Tool> {
-        cfg.toolbars.get(zone).iter().copied().filter(|t| Some(*t) != self.tool).collect()
+        // (Choosing a file for a program there is one pane.)
+        let one = cfg.dual_kept.is_some();
+        cfg.toolbars.get(zone).iter().copied().filter(|t| Some(*t) != self.tool && !(one && *t == Tool::Dual)).collect()
     }
 
     fn gap_in(&self, zone: Zone) -> Option<usize> {

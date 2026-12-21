@@ -418,6 +418,30 @@ systemctl --user stop plasma-dolphin.service
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
 ```
 
+## Choosing files for other programs
+
+Programs that ask the desktop portal for a file, a folder or a place to save (browsers, Electron and
+Flatpak programs, Qt and GTK ones set to use it) can get Polka instead of the toolkit's window: with
+the gamepad, the program's own file types, and a name to type when saving. The Arch package brings the
+portal's backend (`polka --portal`); choose it in `~/.config/xdg-desktop-portal/portals.conf` (or
+`<desktop>-portals.conf`, keeping what that desktop's own file in `/usr/share/xdg-desktop-portal` says):
+
+```ini
+[preferred]
+default=hyprland;gtk
+org.freedesktop.impl.portal.FileChooser=polka;gtk
+```
+
+then `systemctl --user restart xdg-desktop-portal`. Without that line nothing changes.
+
+| | Gamepad | Keyboard |
+|---|---|---|
+| Choose the file, open the folder | ✕ / A | Enter |
+| Mark (several, if the program takes them) | □ / X | Space |
+| Confirm: the marked files, this folder, this name | Menu | Ctrl+Enter |
+| File types, name, new folder, cancel | View | F10 |
+| Cancel | View → Cancel | Esc |
+
 ## Build
 
 Needs Rust, libarchive and zstd (`pacman -S libarchive zstd`).

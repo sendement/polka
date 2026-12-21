@@ -61,7 +61,7 @@ const SIDE_W: f32 = 210.0;
 impl eframe::App for App {
     /// The tabs kept for the next start (as set).
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.cfg.keep_tabs {
+        if self.cfg.keep_tabs && self.pick.is_none() {
             crate::session::save(self);
         }
     }
@@ -140,6 +140,7 @@ impl eframe::App for App {
         self.tool_targets_prev = std::mem::take(&mut self.tool_targets);
         if !full {
             self.draw_bottom(ui);
+            self.draw_pick(ui);
             self.draw_top(ui);
             self.draw_sidebar(ui);
         }
@@ -180,6 +181,9 @@ impl eframe::App for App {
             }
         }
         if self.quit {
+            if let Some(a) = self.pick.as_mut().and_then(|p| p.done.take()) {
+                crate::portal::print_answer(&a);
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if !self.jobs.is_empty() || self.toast.is_some() || self.tabs.iter().any(|t| t.pane.loading.is_some()) {
@@ -231,6 +235,9 @@ impl App {
         }
         if self.range.as_ref().is_some_and(|r| r.keyboard) && !ctx.input(|i| i.modifiers.shift) {
             self.range = None;
+        }
+        if self.pick_keyboard(ctx) {
+            return;
         }
         let mut events = ctx.input(|i| i.events.clone());
         // Typing in a text field (the address bar's, a dialog's): it takes
@@ -387,6 +394,7 @@ impl App {
                 // Tabs: back and forth.
                 Key::ArrowLeft => return press(self, Action::PrevTab),
                 Key::ArrowRight => return press(self, Action::NextTab),
+                Key::Enter if self.pick.is_some() => Some(Cmd::PickConfirm),
                 Key::W => Some(Cmd::CloseTab),
                 Key::H => Some(Cmd::ToggleHidden),
                 Key::B => Some(Cmd::ToggleSidebar),
@@ -432,6 +440,9 @@ impl App {
         let moving = matches!(key, Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End | Key::PageUp | Key::PageDown);
         if m.shift && moving && self.overlay.is_none() && self.focus == Focus::Panes && self.range.is_none() && self.cur_tab().viewer.is_none() {
             self.begin_range(true);
+        }
+        if key == Key::Escape && self.pick_escape() {
+            return;
         }
         let a = match key {
             Key::ArrowUp => Action::Up,
@@ -1466,6 +1477,16 @@ impl App {
             None if self.term_shown() && self.focus == Focus::Panes => self.terminal_hints(),
             None if self.torrents_shown() && self.focus == Focus::Panes => self.torrents_hints(),
             None if self.icon_pick.is_some() => vec![(Action::Accept, tr("Choose")), (Action::Actions, tr("Cancel")), (Action::Back, tr("Back"))],
+            None if self.pick.is_some() && self.focus == Focus::Panes => {
+                let folders = matches!(self.pick.as_ref().map(|p| p.ask.kind), Some(crate::portal::Kind::Folder | crate::portal::Kind::SaveMany));
+                vec![
+                    (Action::Accept, if folders { tr("Open") } else { tr("Choose") }),
+                    (Action::Back, tr("Back")),
+                    (Action::Select, tr("Select")),
+                    (Action::View, tr("Menu")),
+                    (Action::Menu, tr("OK")),
+                ]
+            }
             None if self.focus == Focus::Sidebar => {
                 let mut v = vec![(Action::Accept, tr("Open")), (Action::Actions, tr("Actions"))];
                 if self.cfg.dual {
@@ -2035,6 +2056,7 @@ impl App {
                             p.mark(&n, on);
                         }
                     }
+                    self.pick_clicked(toggle || range);
                 }
                 PaneEvent::Activate(i) => {
                     self.pane_mut().cursor = i;

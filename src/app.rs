@@ -233,6 +233,9 @@ impl Pane {
                 if !cfg.show_hidden {
                     v.retain(|e| !e.hidden());
                 }
+                if let Some(only) = &cfg.only {
+                    v.retain(|e| only.shows(e));
+                }
                 // Search results keep their breadth-first order (near first);
                 // Steam's folder its own, a game's recordings newest first.
                 use crate::steam::View;
@@ -673,6 +676,13 @@ pub enum Cmd {
     Redo,
     /// Browse for a picture to use as a pinned folder's icon.
     PickIconFile(PathBuf),
+    /// Choosing for a program: what's chosen goes to it; this file, asked
+    /// about already; the name to type; its filter, its other choices.
+    PickConfirm,
+    PickNow(PathBuf),
+    PickName,
+    PickFilter(usize),
+    PickChoice(usize, String),
     NewFolder,
     ToggleDual,
     ToggleHidden,
@@ -892,6 +902,8 @@ pub enum OskPurpose {
     TorrentFolder,
     /// Where a torrent being added goes (its window comes back).
     TorrentDest { dlg: Box<crate::torrents::app::AddDlg> },
+    /// The name to save under, for another program.
+    PickName,
 }
 
 /// What to do again once an archive password is entered.
@@ -941,7 +953,7 @@ impl Osk {
                 let s: String = text.iter().collect();
                 ops::split_ext(&s).0.chars().count()
             }
-            OskPurpose::RenameInArchive { .. } | OskPurpose::NewFile { .. } => {
+            OskPurpose::RenameInArchive { .. } | OskPurpose::NewFile { .. } | OskPurpose::PickName => {
                 let s: String = text.iter().collect();
                 ops::split_ext(&s).0.chars().count()
             }
@@ -1613,6 +1625,8 @@ pub struct App {
     /// Range selection while Select (or Shift on the keyboard) is held.
     pub range: Option<RangeSel>,
     pub icon_pick: Option<IconPick>,
+    /// Choosing files for another program.
+    pub pick: Option<crate::pick::Pick>,
     /// The fan menu on a stick.
     pub fan: crate::fan::Fan,
     pub clip: Option<Clip>,
@@ -1747,7 +1761,10 @@ pub struct App {
 
 impl App {
     pub fn new(ctx: egui::Context, start: Option<PathBuf>) -> Self {
-        let cfg = Config::load();
+        Self::build(ctx, Config::load(), start)
+    }
+
+    pub(crate) fn build(ctx: egui::Context, cfg: Config, start: Option<PathBuf>) -> Self {
         crate::i18n::set(cfg.language.as_deref());
         crate::keyboard::set_enabled(&cfg.layouts());
         let (pad_tx, pad_rx) = crossbeam_channel::unbounded();
@@ -1815,6 +1832,7 @@ impl App {
             pointer_moved: 0.0,
             range: None,
             icon_pick: None,
+            pick: None,
             clip: None,
             jobs: Vec::new(),
             toast: None,
@@ -1885,7 +1903,10 @@ impl App {
         };
         app.refresh_sidebar();
         app.watch();
-        app.torrents_autostart();
+        // (The file manager's own business, not a file chooser's.)
+        if app.cfg.dual_kept.is_none() {
+            app.torrents_autostart();
+        }
         if let Some(src) = torrent {
             app.torrent_add(src);
         }
@@ -2174,6 +2195,7 @@ impl App {
         self.dnd_tick();
         self.convert_poll();
         self.versions_poll();
+        self.pick_tick();
         let cfg = self.cfg.clone();
         for t in &mut self.tabs {
             {
@@ -2659,6 +2681,14 @@ impl App {
         let cfg = self.cfg.clone();
         let grid = cfg.view == ViewMode::Grid;
         let cols = if grid { self.pane().cols.max(1) as isize } else { 1 };
+        // Choosing for a program: Menu says "this one", View has the menu.
+        if self.pick.is_some() {
+            match a {
+                Action::Menu => return self.pick_confirm(),
+                Action::View => return self.pick_menu(),
+                _ => {}
+            }
+        }
         // Choosing a picture: ✕ on an image picks it, △ cancels.
         if self.icon_pick.is_some() {
             match a {
@@ -3432,6 +3462,12 @@ impl App {
             self.pane_mut().set_filter(Some(text));
             return;
         }
+        if let OskPurpose::PickName = k.purpose {
+            if let Some(p) = &mut self.pick {
+                p.ask.name = text;
+            }
+            return;
+        }
         if let OskPurpose::CompressField { dlg, field } = k.purpose {
             return self.compress_field(*dlg, field, raw);
         }
@@ -3644,7 +3680,7 @@ impl App {
                     self.toast(format!("{}: {text}", tr("Failed")), true);
                 }
             }
-            OskPurpose::CompressField { .. } | OskPurpose::ViewerInsert | OskPurpose::ViewerFind | OskPurpose::ViewerReplace | OskPurpose::TermLive | OskPurpose::TermSave | OskPurpose::Sudo { .. } | OskPurpose::NewTag { .. } | OskPurpose::NetField { .. } | OskPurpose::NetPassword { .. } | OskPurpose::ConvertPassword { .. } | OskPurpose::ConvertRows { .. } | OskPurpose::TorrentMagnet | OskPurpose::TorrentFolder | OskPurpose::TorrentDest { .. } => unreachable!(),
+            OskPurpose::CompressField { .. } | OskPurpose::ViewerInsert | OskPurpose::ViewerFind | OskPurpose::ViewerReplace | OskPurpose::TermLive | OskPurpose::TermSave | OskPurpose::Sudo { .. } | OskPurpose::NewTag { .. } | OskPurpose::NetField { .. } | OskPurpose::NetPassword { .. } | OskPurpose::ConvertPassword { .. } | OskPurpose::ConvertRows { .. } | OskPurpose::TorrentMagnet | OskPurpose::TorrentFolder | OskPurpose::TorrentDest { .. } | OskPurpose::PickName => unreachable!(),
         }
     }
 
@@ -3658,6 +3694,9 @@ impl App {
         if e.is_dir {
             self.pane_mut().navigate(loc, None, &cfg);
             return;
+        }
+        if self.pick.is_some() {
+            return self.pick_file();
         }
         match &p.loc {
             // A recording: played here, or by the desktop's player.
@@ -4193,6 +4232,9 @@ impl App {
     }
 
     pub(crate) fn open_app_menu(&mut self) {
+        if self.pick.is_some() {
+            return self.pick_menu();
+        }
         self.scan_templates();
         let local = self.pane().loc.local_path().is_some();
         let writable = self.pane().loc.dest().is_some();
@@ -5378,6 +5420,13 @@ impl App {
                     self.overlay = Some(Overlay::Osk(Osk::new(tr("Folder name"), "", OskPurpose::NewFolder { dest })));
                 }
             }
+            // (One pane while choosing for a program.)
+            Cmd::ToggleDual if self.pick.is_some() => {}
+            Cmd::PickConfirm => self.pick_confirm(),
+            Cmd::PickNow(p) => self.pick_done(vec![p]),
+            Cmd::PickName => self.pick_name_ask(),
+            Cmd::PickFilter(i) => self.pick_filter(i),
+            Cmd::PickChoice(i, v) => self.pick_choose(i, v),
             Cmd::ToggleDual => {
                 if self.cfg.dual {
                     self.leave_dual(0);

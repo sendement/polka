@@ -66,6 +66,8 @@ package() {
   install -Dm755 target/release/polka "$pkgdir/usr/bin/polka"
   install -Dm644 packaging/polka.desktop "$pkgdir/usr/share/applications/polka.desktop"
   install -Dm644 packaging/io.github.sendement.Polka.FileManager1.service "$pkgdir/usr/share/dbus-1/services/io.github.sendement.Polka.FileManager1.service"
+  install -Dm644 packaging/org.freedesktop.impl.portal.desktop.polka.service "$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.polka.service"
+  install -Dm644 packaging/polka.portal "$pkgdir/usr/share/xdg-desktop-portal/portals/polka.portal"
   install -Dm644 packaging/polka.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/polka.svg"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

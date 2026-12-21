@@ -9306,3 +9306,145 @@ fn usage_real_screens() {
     h.state_mut().run(Cmd::UsageMode(0));
     h.state_mut().run(Cmd::UsageClose);
 }
+
+/// A window choosing files for a program, in `dir`.
+fn picker(dir: &std::path::Path, tag: &str, ask: crate::portal::Ask) -> Harness<'static, App> {
+    // (The config and the rest set aside, as for the others.)
+    drop(harness_with(dir.to_path_buf(), [300.0, 200.0], tag));
+    let ask = crate::portal::Ask { folder: Some(crate::thumbs::file_uri(dir)), ..ask };
+    let mut h = Harness::builder().with_size([960.0, 640.0]).wgpu().build_eframe(move |cc| {
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        crate::fonts::install(&cc.egui_ctx);
+        App::for_pick(cc.egui_ctx.clone(), ask)
+    });
+    h.state_mut().cfg.pad_hints = crate::config::PadHints::Always;
+    h.state_mut().cfg.menu_style = 1;
+    settle(&mut h);
+    h
+}
+
+#[test]
+#[ignore]
+fn choosing_files() {
+    use crate::portal::{Ask, Kind};
+    let _alone = GLOBALS.write().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("polka-pick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    for f in ["a.png", "b.PNG", "c.txt", "d.zip"] {
+        std::fs::write(dir.join(f), f).unwrap();
+    }
+    let uri = |n: &str| crate::thumbs::file_uri(&dir.join(n));
+    // What the closed window would have said (None: cancelled).
+    let said = |h: &Harness<'static, App>| {
+        assert!(h.state().quit);
+        h.state().pick.as_ref().unwrap().done.clone().map(|a| a.uris)
+    };
+    // (The frame that prints the answer takes it: looked at before.)
+    let act = |h: &mut Harness<'static, App>, a: Action| h.state_mut().handle(Input::Press(a));
+    let names = |h: &Harness<'static, App>| h.state().pane().entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+    let go = |h: &mut Harness<'static, App>, n: &str| {
+        let i = names(h).iter().position(|x| x == n).unwrap_or_else(|| panic!("{n}"));
+        h.state_mut().pane_mut().set_cursor(i);
+    };
+    let filters = vec![("Pictures".to_string(), vec![(0, "*.png".to_string())]), ("All files".to_string(), vec![(0, "*".to_string())])];
+
+    // One file; the program's filter, and the other one.
+    let mut h = picker(&dir, "-pick", Ask { title: "Open a picture".into(), filters: filters.clone(), filter: Some(0), ..Default::default() });
+    assert_eq!(names(&h), ["sub", "a.png", "b.PNG"]);
+    shot(&mut h, "pick-open");
+    // A folder is gone into, by the button too.
+    act(&mut h, Action::Menu);
+    settle(&mut h);
+    assert!(!h.state().quit && h.state().pane().loc.local_path() == Some(&dir.join("sub")));
+    press(&mut h, &[Action::Back]);
+    press(&mut h, &[Action::View]);
+    shot(&mut h, "pick-menu");
+    press(&mut h, &[Action::Back]);
+    h.state_mut().run(crate::app::Cmd::PickFilter(1));
+    settle(&mut h);
+    // An archive is a file here.
+    go(&mut h, "d.zip");
+    act(&mut h, Action::Accept);
+    assert_eq!(said(&h), Some(vec![uri("d.zip")]));
+    assert_eq!(h.state().pick.as_ref().unwrap().done.as_ref().unwrap().filter, Some(1));
+
+    // Several: the marked ones and the one ✕ is pressed on.
+    let mut h = picker(&dir, "-pick", Ask { multiple: true, ..Default::default() });
+    go(&mut h, "a.png");
+    press(&mut h, &[Action::Select]);
+    go(&mut h, "c.txt");
+    act(&mut h, Action::Accept);
+    assert_eq!(said(&h), Some(vec![uri("a.png"), uri("c.txt")]));
+    // Only one asked for: only one stays marked.
+    let mut h = picker(&dir, "-pick", Ask::default());
+    h.state_mut().run(crate::app::Cmd::SelectAll);
+    settle(&mut h);
+    assert!(h.state().pane().selected.len() <= 1);
+
+    // A folder: the one shown, or the one clicked.
+    let mut h = picker(&dir, "-pick", Ask { kind: Kind::Folder, ..Default::default() });
+    assert_eq!(names(&h), ["sub"]);
+    shot(&mut h, "pick-folder");
+    act(&mut h, Action::Menu);
+    assert_eq!(said(&h), Some(vec![crate::thumbs::file_uri(&dir)]));
+    let mut h = picker(&dir, "-pick", Ask { kind: Kind::Folder, ..Default::default() });
+    let at = h.state().pane().drawn[0].1.center();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.step();
+    }
+    settle(&mut h);
+    shot(&mut h, "pick-folder-clicked");
+    h.state_mut().run(crate::app::Cmd::PickConfirm);
+    assert_eq!(said(&h), Some(vec![uri("sub")]));
+
+    // Saving: a new name typed over the old one, its ending kept.
+    let save = Ask { kind: Kind::Save, name: "new.txt".into(), ..Default::default() };
+    let mut h = picker(&dir, "-pick", save.clone());
+    shot(&mut h, "pick-save");
+    h.event(egui::Event::Text("other".into()));
+    settle(&mut h);
+    assert_eq!(h.state().pick.as_ref().unwrap().ask.name, "other.txt");
+    h.state_mut().pick_confirm();
+    assert_eq!(said(&h), Some(vec![uri("other.txt")]));
+    // One that's there is asked about: Cancel first.
+    let mut h = picker(&dir, "-pick", Ask { name: "c.txt".into(), ..save.clone() });
+    h.state_mut().pick_confirm();
+    settle(&mut h);
+    assert!(!h.state().quit && h.state().overlay.is_some());
+    shot(&mut h, "pick-replace");
+    press(&mut h, &[Action::Accept]);
+    assert!(!h.state().quit && h.state().overlay.is_none());
+    h.state_mut().pick_confirm();
+    act(&mut h, Action::Down);
+    act(&mut h, Action::Accept);
+    assert_eq!(said(&h), Some(vec![uri("c.txt")]));
+    // No name, a path for a name: no.
+    for bad in ["", "a/b", ".."] {
+        let mut h = picker(&dir, "-pick", Ask { name: bad.into(), ..save.clone() });
+        h.state_mut().pick_confirm();
+        assert!(!h.state().quit && h.state().toast.is_some(), "{bad:?}");
+    }
+    // Several into a folder: nothing there is written over.
+    let mut h = picker(&dir, "-pick", Ask { kind: Kind::SaveMany, files: vec!["c.txt".into(), "n.txt".into()], ..Default::default() });
+    h.state_mut().pick_confirm();
+    let v = said(&h).unwrap();
+    assert!(v.len() == 2 && v[0] != uri("c.txt") && v[1] == uri("n.txt"));
+
+    // Esc in the name, Esc in the list: cancelled. Two panes stay the file manager's own.
+    let mut h = picker(&dir, "-pick", save);
+    h.key_press(egui::Key::Escape);
+    h.step();
+    assert_eq!(said(&h), None);
+    let mut h = picker(&dir, "-pick", Ask::default());
+    h.key_press(egui::Key::Escape);
+    h.step();
+    assert_eq!(said(&h), None);
+    h.state_mut().cfg.dual_kept = Some(true);
+    h.state_mut().cfg.save();
+    let c = crate::config::Config::load();
+    assert!(c.dual && c.only.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

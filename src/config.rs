@@ -26,6 +26,12 @@ pub enum SortKey {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// While choosing a file for a program (never written): the files
+    /// shown, and whether the file manager itself has two panes.
+    #[serde(skip)]
+    pub only: Option<std::sync::Arc<crate::pick::Only>>,
+    #[serde(skip)]
+    pub dual_kept: Option<bool>,
     pub pinned: Vec<PathBuf>,
     /// Chosen theme icon per pinned folder (path → icon name).
     pub pinned_icons: std::collections::BTreeMap<String, String>,
@@ -349,6 +355,8 @@ impl Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            only: None,
+            dual_kept: None,
             pinned: Vec::new(),
             pinned_icons: Default::default(),
             show_hidden: false,
@@ -441,7 +449,8 @@ impl Config {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        if let Ok(s) = toml::to_string_pretty(self) {
+        let kept = self.dual_kept.map(|dual| Self { dual, ..self.clone() });
+        if let Ok(s) = toml::to_string_pretty(kept.as_ref().unwrap_or(self)) {
             let _ = std::fs::write(p, s);
         }
     }

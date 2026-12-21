@@ -743,4 +743,7 @@ pub const T: &[(&str, &str)] = &[
     ("Wine couldn't start", "无法启动 Wine"),
     ("This repack's installer has no unarc.dll: it isn't unpacked this way", "此重打包的安装程序没有 unarc.dll：无法这样解包"),
     ("Unpacked, but %n of the files the repack lists are missing", "已解包，但重打包列出的文件中缺少 %n 个"),
+    ("Choose a place on the disk, not inside an archive", "请选择磁盘上的位置，而不是压缩包内"),
+    ("Type a file name", "请输入文件名"),
+    ("Can't write to this folder", "无法写入此文件夹"),
 ];

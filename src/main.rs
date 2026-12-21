@@ -33,6 +33,8 @@ mod status;
 mod net;
 mod openwith;
 mod phones;
+mod pick;
+mod portal;
 mod phones_ui;
 mod net_ui;
 mod table;
@@ -83,6 +85,15 @@ fn main() -> eframe::Result {
         diagnose::run();
         return Ok(());
     }
+    // The desktop portal's file chooser (started by D-Bus).
+    if std::env::args().nth(1).as_deref() == Some("--portal") {
+        if let Err(e) = portal::run() {
+            log::line(format!("file chooser: {e}"));
+            eprintln!("polka: file chooser: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     log::catch_panics();
     let _ = input::LOG.set(|s| log::line(s));
     log::startup();
@@ -92,13 +103,22 @@ fn main() -> eframe::Result {
     // Started by D-Bus for "Show in folder": the first request fills the
     // first tab.
     let dbus = std::env::args().nth(1).as_deref() == Some("--dbus");
-    let start = if dbus { None } else { std::env::args_os().nth(1).map(|a| app::arg_path(&a)) };
+    // A window choosing files for another program.
+    let mut pick = (std::env::args().nth(1).as_deref() == Some("--pick")).then(portal::read_ask);
+    let start = if dbus || pick.is_some() { None } else { std::env::args_os().nth(1).map(|a| app::arg_path(&a)) };
+    // A dialog floats over its program, but Hyprland sizes it as a tile (it
+    // hears of the program a moment too late): held to its size at first.
+    let dialog = pick.as_ref().is_some_and(|a| a.parent.is_some());
+    let mut viewport = egui::ViewportBuilder::default();
+    if dialog {
+        viewport = viewport.with_max_inner_size([960.0, 640.0]);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Polka")
+        viewport: viewport
+            .with_title(pick.as_ref().map(|a| a.title.as_str()).filter(|t| !t.is_empty()).unwrap_or("Polka"))
             // The window matches its .desktop file (and icon) by this.
             .with_app_id(std::env::var("FLATPAK_ID").unwrap_or_else(|_| "polka".into()))
-            .with_inner_size([1100.0, 700.0])
+            .with_inner_size(if pick.is_some() { [960.0, 640.0] } else { [1100.0, 700.0] })
             .with_min_inner_size([520.0, 360.0])
             // Without the desktop's title bar Polka's top bar serves.
             .with_decorations(config::Config::load().system_titlebar),
@@ -122,17 +142,31 @@ fn main() -> eframe::Result {
             fonts::install(&cc.egui_ctx);
             appearance::watch(cc.egui_ctx.clone());
             let asked = start.is_some();
-            let mut app = app::App::new(cc.egui_ctx.clone(), start);
+            let parent = pick.as_mut().and_then(|a| a.parent.take());
+            let picking = pick.is_some();
+            if dialog {
+                let ctx = cc.egui_ctx.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::Vec2::INFINITY));
+                });
+            }
+            let mut app = match pick {
+                Some(a) => app::App::for_pick(cc.egui_ctx.clone(), a),
+                None => app::App::new(cc.egui_ctx.clone(), start),
+            };
             app.dbus_fresh = dbus;
             // The tabs kept, back (the first window only).
-            if session::first_window() && app.cfg.keep_tabs {
+            if !picking && session::first_window() && app.cfg.keep_tabs {
                 if let Some(saved) = session::load() {
                     app.restore_tabs(saved, asked);
                     // "Show in folder" opens beside them.
                     app.dbus_fresh = false;
                 }
             }
-            fm1::serve(app.msg_tx.clone(), cc.egui_ctx.clone());
+            if !picking {
+                fm1::serve(app.msg_tx.clone(), cc.egui_ctx.clone());
+            }
             use raw_window_handle::HasDisplayHandle;
             app.sys_clip = Some(egui_winit::clipboard::Clipboard::new(cc.display_handle().ok().map(|h| h.as_raw())));
             // Drag and drop with other programs: our own on Wayland and X11 (drops
@@ -141,6 +175,9 @@ fn main() -> eframe::Result {
             if let (Ok(d), Ok(w)) = (cc.display_handle(), cc.window_handle()) {
                 if let (RawDisplayHandle::Wayland(d), RawWindowHandle::Wayland(w)) = (d.as_raw(), w.as_raw()) {
                     app.dnd = dnd::Dnd::new(d.display.as_ptr(), w.surface.as_ptr(), cc.egui_ctx.clone());
+                    if let (Some(d), Some(p)) = (&app.dnd, parent) {
+                        d.belong(p);
+                    }
                     if app.dnd.is_some() {
                         egui_winit::clipboard::set_external((dnd::clip_get, dnd::clip_set));
                     }

@@ -743,4 +743,7 @@ pub const T: &[(&str, &str)] = &[
     ("Wine couldn't start", "Wine を起動できませんでした"),
     ("This repack's installer has no unarc.dll: it isn't unpacked this way", "このリパックのインストーラーには unarc.dll がなく、この方法では展開できません"),
     ("Unpacked, but %n of the files the repack lists are missing", "展開しましたが、リパックに記載のファイルのうち %n 個がありません"),
+    ("Choose a place on the disk, not inside an archive", "アーカイブの中ではなく、ディスク上の場所を選んでください"),
+    ("Type a file name", "ファイル名を入力してください"),
+    ("Can't write to this folder", "このフォルダーには書き込めません"),
 ];

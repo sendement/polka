@@ -743,4 +743,7 @@ pub const T: &[(&str, &str)] = &[
     ("Wine couldn't start", "Wine을 시작할 수 없습니다"),
     ("This repack's installer has no unarc.dll: it isn't unpacked this way", "이 리팩의 설치 파일에는 unarc.dll이 없어 이 방법으로 풀 수 없습니다"),
     ("Unpacked, but %n of the files the repack lists are missing", "풀었지만 리팩 목록의 파일 중 %n개가 없습니다"),
+    ("Choose a place on the disk, not inside an archive", "압축 파일 안이 아닌 디스크의 위치를 선택하세요"),
+    ("Type a file name", "파일 이름을 입력하세요"),
+    ("Can't write to this folder", "이 폴더에 쓸 수 없습니다"),
 ];

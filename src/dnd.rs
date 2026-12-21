@@ -26,6 +26,7 @@ use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, event_created_child};
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
+use wayland_protocols::xdg::foreign::zv2::client::{zxdg_imported_v2::ZxdgImportedV2, zxdg_importer_v2::ZxdgImporterV2};
 
 pub(crate) const URIS: &str = "text/uri-list";
 /// The files through xdg-desktop-portal: a key a sandboxed program (a
@@ -69,6 +70,8 @@ enum Cmd {
     SetText(String),
     /// Raise the window with another program's activation token.
     Activate(String),
+    /// Belong to another program's window (its xdg-foreign handle).
+    Parent(String),
 }
 
 pub struct Dnd {
@@ -134,6 +137,8 @@ impl Dnd {
             ctx,
             seat: None,
             activation: None,
+            importer: None,
+            parent: None,
             manager: None,
             device: None,
             pointer: None,
@@ -193,6 +198,13 @@ impl Dnd {
         true
     }
 
+    /// Make the window another program's dialog (a file chooser's).
+    pub fn belong(&self, handle: String) {
+        if let Some(w) = WAKER.get() {
+            w.send(Cmd::Parent(handle));
+        }
+    }
+
     /// For tests: events fed by hand, and the files of drags started.
     #[cfg(test)]
     pub fn fake() -> (Self, Sender<Ev>, Receiver<Vec<PathBuf>>) {
@@ -223,6 +235,14 @@ fn run(conn: Connection, mut queue: EventQueue<State>, mut st: State, cmds: Rece
                 Cmd::Activate(token) => {
                     if let Some(a) = &st.activation {
                         a.activate(token, &st.surface);
+                    }
+                }
+                Cmd::Parent(handle) => {
+                    if let Some(i) = &st.importer {
+                        let p = i.import_toplevel(handle, &st.qh, ());
+                        p.set_parent_of(&st.surface);
+                        // (Kept: letting go of it undoes it.)
+                        st.parent = Some(p);
                     }
                 }
             }
@@ -259,6 +279,8 @@ struct State {
     ctx: egui::Context,
     seat: Option<WlSeat>,
     activation: Option<XdgActivationV1>,
+    importer: Option<ZxdgImporterV2>,
+    parent: Option<ZxdgImportedV2>,
     manager: Option<WlDataDeviceManager>,
     device: Option<WlDataDevice>,
     pointer: Option<WlPointer>,
@@ -479,6 +501,7 @@ impl Dispatch<WlRegistry, ()> for State {
                 "wl_compositor" => st.compositor = Some(reg.bind::<WlCompositor, _, _>(name, version.min(4), qh, ())),
                 "wl_shm" => st.shm = Some(reg.bind::<WlShm, _, _>(name, 1, qh, ())),
                 "xdg_activation_v1" => st.activation = Some(reg.bind::<XdgActivationV1, _, _>(name, 1, qh, ())),
+                "zxdg_importer_v2" => st.importer = Some(reg.bind::<ZxdgImporterV2, _, _>(name, 1, qh, ())),
                 _ => {}
             }
             if let (Some(seat), Some(m), None) = (&st.seat, &st.manager, &st.device) {
@@ -526,7 +549,7 @@ macro_rules! ignore_events {
         }
     )*};
 }
-ignore_events!(WlDataDeviceManager, WlCompositor, WlShm, WlShmPool, XdgActivationV1);
+ignore_events!(WlDataDeviceManager, WlCompositor, WlShm, WlShmPool, XdgActivationV1, ZxdgImporterV2, ZxdgImportedV2);
 
 impl Dispatch<WlSurface, ()> for State {
     fn event(_: &mut Self, _: &WlSurface, _: wl_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
