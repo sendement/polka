@@ -483,7 +483,7 @@ impl App {
         let keys = self.pad_active || self.touch.active;
         let (mut run, mut ask_name) = (None, false);
         let Some(pick) = &mut self.pick else { return };
-        egui::Panel::bottom("pick").show(ui, |ui| {
+        egui::Panel::bottom("pick").frame(egui::Frame::side_top_panel(ui.style()).fill(crate::view::chrome_fill(ui.visuals()))).show_separator_line(false).show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(&title).strong().size(15.0));

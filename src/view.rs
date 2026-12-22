@@ -57,6 +57,16 @@ fn grid_font(icon: f32) -> f32 {
 /// sharper on HiDPI anyway.
 const SMALL_ICON_LOOKUP: u16 = 32;
 const SIDE_W: f32 = 210.0;
+/// The files' card: its corners, and the room between it and the window's
+/// edge (and under it).
+const CARD_ROUND: u8 = 14;
+const CARD_GAP: egui::Margin = egui::Margin { left: 0, right: 8, top: 0, bottom: 2 };
+
+/// The bars and the sidebar around the files: one colour, a couple of
+/// tones darker than they are, whatever the scheme.
+pub(crate) fn chrome_fill(v: &egui::Visuals) -> Color32 {
+    v.panel_fill.lerp_to_gamma(Color32::BLACK, if v.dark_mode { 0.27 } else { 0.05 })
+}
 
 impl eframe::App for App {
     /// The tabs kept for the next start (as set).
@@ -139,6 +149,8 @@ impl eframe::App for App {
         // (Last frame's places tell where a dragged button would land.)
         self.tool_targets_prev = std::mem::take(&mut self.tool_targets);
         if !full {
+            // (The room around the files' card.)
+            ui.painter().rect_filled(ctx.content_rect(), 0.0, chrome_fill(ui.visuals()));
             self.draw_bottom(ui);
             self.draw_pick(ui);
             self.draw_top(ui);
@@ -516,8 +528,8 @@ impl App {
         let own = !cfg.system_titlebar;
         let look = crate::titlebar::Look::of(&cfg);
         let win_w = if own { crate::titlebar::buttons_width(look.style) } else { 0.0 };
-        let frame = egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 6));
-        egui::Panel::top("top").frame(frame).show(ui, |ui| {
+        let frame = egui::Frame::side_top_panel(ui.style()).fill(chrome_fill(ui.visuals())).inner_margin(egui::Margin::symmetric(8, 6));
+        egui::Panel::top("top").frame(frame).show_separator_line(false).show(ui, |ui| {
             let full = ui.available_rect_before_wrap();
             let row = Rect::from_min_size(full.min, vec2(full.width(), TOOL_BTN));
             ui.allocate_rect(row, Sense::hover());
@@ -1067,7 +1079,7 @@ impl App {
     // ------------------------------------------------------------ bottom
 
     fn draw_bottom(&mut self, ui: &mut Ui) {
-        egui::Panel::bottom("status").show(ui, |ui| {
+        egui::Panel::bottom("status").frame(egui::Frame::side_top_panel(ui.style()).fill(chrome_fill(ui.visuals()))).show_separator_line(false).show(ui, |ui| {
             ui.add_space(3.0);
             ui.horizontal(|ui| {
                 // The hints at the right come first: the figures get what
@@ -1536,6 +1548,8 @@ impl App {
         let side_font = side_font(side_icon);
         let panel = egui::Panel::left("sidebar")
             .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(chrome_fill(ui.visuals())))
             .exact_size(width)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1543,11 +1557,14 @@ impl App {
                     let mut section = "";
                     for (i, it) in self.side_items.iter().enumerate() {
                         if it.section != section {
-                            section = it.section;
-                            ui.add_space(6.0);
+                            // Folded, a little room tells the groups apart.
                             if collapsed {
-                                ui.separator();
+                                ui.add_space(if section.is_empty() { 2.0 } else { 16.0 });
                             } else {
+                                ui.add_space(6.0);
+                            }
+                            section = it.section;
+                            if !collapsed {
                                 ui.label(egui::RichText::new(tr(section)).size(side_section_font(side_icon)).weak());
                             }
                         }
@@ -1603,7 +1620,7 @@ impl App {
                             if self.net_busy.contains(id) {
                                 egui::Spinner::new().size(side_icon * 0.6).paint_at(ui, Rect::from_center_size(icon_rect.right_bottom(), Vec2::splat(side_icon * 0.6)));
                             } else if *online {
-                                ui.painter().circle(icon_rect.right_bottom() - vec2(2.0, 2.0), 4.0, Color32::from_rgb(80, 200, 120), Stroke::new(1.5, ui.visuals().panel_fill));
+                                ui.painter().circle(icon_rect.right_bottom() - vec2(2.0, 2.0), 4.0, Color32::from_rgb(80, 200, 120), Stroke::new(1.5, chrome_fill(ui.visuals())));
                             }
                         }
                         if !collapsed {
@@ -1691,8 +1708,6 @@ impl App {
             let (_, r) = ui.allocate_exact_size(grip.size(), Sense::click_and_drag());
             if r.hovered() || r.dragged() {
                 ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                let x = panel.max.x;
-                ui.painter().line_segment([pos2(x, grip.min.y), pos2(x, grip.max.y)], Stroke::new(3.0, ui.visuals().selection.bg_fill));
             }
             if r.dragged() {
                 if let Some(p) = ctx.pointer_latest_pos() {
@@ -1803,7 +1818,7 @@ impl App {
         let mut pacts: Vec<(usize, PageActs)> = Vec::new();
         let full = self.video_full();
         let in_panes = dual && self.cfg.dual_pages && !full;
-        let frame = if full { egui::Frame::NONE.fill(egui::Color32::BLACK) } else { egui::Frame::central_panel(ui.style()) };
+        let frame = if full { egui::Frame::NONE.fill(egui::Color32::BLACK) } else { egui::Frame::central_panel(ui.style()).corner_radius(CARD_ROUND).outer_margin(CARD_GAP) };
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             if !full {
                 self.draw_icon_pick_banner(ui);
@@ -1906,10 +1921,6 @@ impl App {
                         let f = ((p.x - full.min.x - gap / 2.0) / span).clamp(lo, 1.0 - lo);
                         ui.ctx().data_mut(|d| d.insert_temp(split_id, f));
                     }
-                }
-                if r.hovered() || r.dragged() {
-                    let line = if r.dragged() { ui.visuals().selection.bg_fill } else { ui.visuals().widgets.hovered.bg_stroke.color };
-                    ui.painter().vline(grip.center().x, full.y_range(), Stroke::new(2.0, line));
                 }
                 if let Some(side) = doomed {
                     let rect = if side == 0 { ra } else { rb };
@@ -3232,12 +3243,12 @@ pub(crate) fn paint_row_bg(ui: &Ui, rect: Rect, cursor: bool, current: bool, hov
     let v = ui.visuals();
     let accent = v.selection.bg_fill;
     if cursor {
-        ui.painter().rect_filled(rect, 6.0, tint(&v, 0.55));
-        ui.painter().rect_stroke(rect, 6.0, Stroke::new(2.0, accent), StrokeKind::Inside);
+        ui.painter().rect_filled(rect, 8.0, tint(&v, 0.55));
+        ui.painter().rect_stroke(rect, 8.0, Stroke::new(2.0, accent), StrokeKind::Inside);
     } else if current {
-        ui.painter().rect_filled(rect, 6.0, tint(&v, 0.25));
+        ui.painter().rect_filled(rect, 8.0, tint(&v, 0.25));
     } else if hovered {
-        ui.painter().rect_filled(rect, 6.0, v.widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
+        ui.painter().rect_filled(rect, 8.0, v.widgets.hovered.weak_bg_fill.gamma_multiply(0.6));
     }
 }
 

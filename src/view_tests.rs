@@ -3911,6 +3911,11 @@ fn demo(h: &mut Harness<'static, App>, home: &std::path::Path, base: &std::path:
     h.state_mut().run(Cmd::Rename);
     settle(h);
     assert!(matches!(h.state().overlay, Some(Overlay::Osk(_))));
+    // (The keys, as with the gamepad in use.)
+    if let Some(crate::app::Overlay::Osk(k)) = h.state_mut().overlay.as_mut() {
+        k.keys_open = true;
+    }
+    settle(h);
     snap(h, "11-keyboard");
     press(h, &[Action::Back]);
 
