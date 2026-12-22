@@ -280,7 +280,7 @@ impl App {
         // What isn't here whole yet, and how much of it is: the panes show
         // it on the files.
         let mut progress = std::collections::HashMap::new();
-        for t in e.items().iter().filter(|t| !t.finished() && !matches!(t.state, State::Error(_))) {
+        for t in e.items().iter().filter(|t| !t.finished() && !matches!(t.state, State::Error(_) | State::Away)) {
             progress.insert(t.root(), t.fraction());
             if t.files.len() > 1 {
                 for f in t.files.iter().filter(|f| f.wanted && f.done < f.len) {
@@ -361,11 +361,14 @@ impl App {
         let mut items: Vec<MenuItem> = Vec::new();
         let title = items_now.get(i).map_or_else(|| tr("Torrents").to_string(), |t| t.name.clone());
         if let Some(t) = items_now.get(i) {
-            let paused = matches!(t.state, State::Paused | State::Done);
+            let paused = matches!(t.state, State::Paused | State::Done | State::Error(_) | State::Away);
             items.push(item(if paused { tr("Resume") } else { tr("Pause") }, Cmd::TorrentToggle(i)));
             items.push(item(tr("Show in folder"), Cmd::TorrentReveal(i)));
             items.push(item(tr("Remove from the list"), Cmd::TorrentRemove(i, false)));
-            items.push(item(tr("Remove with its files"), Cmd::TorrentRemove(i, true)));
+            // (Its disk away: its files can't be reached.)
+            if t.state != State::Away {
+                items.push(item(tr("Remove with its files"), Cmd::TorrentRemove(i, true)));
+            }
         }
         items.push(item(tr("Add a magnet link…"), Cmd::TorrentMagnet));
         items.push(item(tr("Close"), Cmd::TorrentsClose));
@@ -392,7 +395,7 @@ impl App {
             Cmd::TorrentToggle(i) => {
                 self.torrent_cursor = i;
                 let (Some(t), Some(e)) = (items.get(i), self.torrents.as_ref()) else { return };
-                if matches!(t.state, State::Paused | State::Done | State::Error(_)) {
+                if matches!(t.state, State::Paused | State::Done | State::Error(_) | State::Away) {
                     e.resume(t.id);
                 } else {
                     e.pause(t.id);

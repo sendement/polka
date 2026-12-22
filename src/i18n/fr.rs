@@ -1,6 +1,13 @@
 //! Français.
 
 pub const T: &[(&str, &str)] = &[
+    ("Its disk isn't connected", "Son disque n'est pas branché"),
+    ("Stopped: its disk isn't connected", "Arrêté : son disque n'est pas branché"),
+    ("Not enough space on the disk", "Pas assez de place sur le disque"),
+    ("needs", "il faut"),
+    ("Set as wallpaper", "Définir comme fond d'écran"),
+    ("Wallpaper set", "Fond d'écran défini"),
+    ("This desktop didn't take the wallpaper", "Ce bureau n'a pas accepté le fond d'écran"),
     ("Convert to", "Convertir en"),
     ("Left out", "Exclus"),
     ("doesn't convert", "non convertible"),

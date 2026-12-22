@@ -397,14 +397,25 @@ impl Repeat {
     }
 }
 
+/// What the playing thread and the window share: the track playing, and how
+/// to go on. The thread moves on at a track's end by itself, as the window
+/// gets no frames while it's out of sight (another workspace).
+pub struct Engine {
+    pub play: Result<Playback, String>,
+    index: usize,
+    repeat: Repeat,
+    volume: f32,
+}
+
 pub struct AudioState {
     pub tracks: Vec<PathBuf>,
-    /// Track playing, and the playlist row the pad points at.
+    /// Track playing (as the window last saw it), and the playlist row the
+    /// pad points at.
     pub index: usize,
     pub cursor: usize,
     pub meta: Meta,
     pub cover: Option<egui::TextureHandle>,
-    pub play: Result<Playback, String>,
+    engine: Arc<Mutex<Engine>>,
     loading: Option<Receiver<(Meta, Option<egui::ColorImage>)>>,
     /// Bring the cursor row into view.
     pub reveal: bool,
@@ -413,33 +424,56 @@ pub struct AudioState {
 }
 
 impl AudioState {
+    /// (The repeat mode comes with the first frame.)
     pub fn open(path: PathBuf, siblings: Vec<PathBuf>, volume: f32, ctx: &egui::Context) -> Self {
+        let repeat = Repeat::Off;
         let tracks = if siblings.contains(&path) { siblings } else { vec![path.clone()] };
         let index = tracks.iter().position(|p| *p == path).unwrap_or(0);
-        let mut a = AudioState {
-            tracks,
-            index,
-            cursor: index,
-            meta: Meta::default(),
-            cover: None,
-            play: Err(String::new()),
-            loading: None,
-            reveal: true,
-            volume_shown: None,
-        };
+        let engine = Arc::new(Mutex::new(Engine { play: Err(String::new()), index, repeat, volume }));
+        let mut a = AudioState { tracks, index, cursor: index, meta: Meta::default(), cover: None, engine, loading: None, reveal: true, volume_shown: None };
         a.start(volume, ctx);
+        watch(Arc::downgrade(&a.engine), a.tracks.clone(), ctx.clone());
         a
+    }
+
+    fn eng(&self) -> std::sync::MutexGuard<'_, Engine> {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn path(&self) -> &Path {
         &self.tracks[self.index]
     }
 
+    /// Why it doesn't play (empty: no reason to show).
+    pub fn error(&self) -> Option<String> {
+        self.eng().play.as_ref().err().filter(|e| !e.is_empty()).cloned()
+    }
+
+    /// Plays without a sound device: why.
+    pub fn no_device(&self) -> Option<String> {
+        self.eng().play.as_ref().ok().and_then(|p| p.no_device.clone())
+    }
+
+    #[cfg(test)]
+    pub fn loaded(&self) -> bool {
+        self.eng().play.is_ok()
+    }
+
     fn start(&mut self, volume: f32, ctx: &egui::Context) {
-        // Stop the old track before the new one opens the device.
-        self.play = Err(String::new());
         let path = self.path().to_path_buf();
-        self.play = Playback::start(&path, volume);
+        {
+            let mut e = self.eng();
+            // Stop the old track before the new one opens the device.
+            e.play = Err(String::new());
+            e.play = Playback::start(&path, volume);
+            e.index = self.index;
+            e.volume = volume;
+        }
+        self.read_tags(ctx);
+    }
+
+    fn read_tags(&mut self, ctx: &egui::Context) {
+        let path = self.path().to_path_buf();
         self.meta = Meta::default();
         self.cover = None;
         let (tx, rx) = crossbeam_channel::bounded(1);
@@ -470,11 +504,14 @@ impl AudioState {
     pub fn step(&mut self, d: isize, volume: f32, ctx: &egui::Context) {
         // Back near the start of a track goes to the previous one, else to
         // the start of this one.
-        if d < 0 && self.play.as_ref().is_ok_and(|p| p.pos() > Duration::from_secs(3)) {
-            if let Ok(p) = &mut self.play {
-                p.seek(Duration::ZERO);
+        if d < 0 {
+            let mut e = self.eng();
+            if let Ok(p) = &mut e.play {
+                if p.pos() > Duration::from_secs(3) {
+                    p.seek(Duration::ZERO);
+                    return;
+                }
             }
-            return;
         }
         let n = self.tracks.len() as isize;
         let i = (self.index as isize + d).rem_euclid(n.max(1)) as usize;
@@ -482,45 +519,49 @@ impl AudioState {
     }
 
     pub fn length(&self) -> Option<Duration> {
-        self.meta.length.or(self.play.as_ref().ok().and_then(|p| p.length))
+        self.meta.length.or(self.eng().play.as_ref().ok().and_then(|p| p.length))
     }
 
     pub fn pos(&self) -> Duration {
-        self.play.as_ref().map_or(Duration::ZERO, |p| p.pos())
+        self.eng().play.as_ref().map_or(Duration::ZERO, |p| p.pos())
     }
 
     pub fn playing(&self) -> bool {
-        self.play.as_ref().is_ok_and(|p| !p.paused() && !p.ended())
+        self.eng().play.as_ref().is_ok_and(|p| !p.paused() && !p.ended())
     }
 
     pub fn seek_by(&mut self, secs: f32) {
         let to = (self.pos().as_secs_f32() + secs).max(0.0);
-        if let Ok(p) = &mut self.play {
+        if let Ok(p) = &mut self.eng().play {
             p.seek(Duration::from_secs_f32(to));
         }
     }
 
     pub fn seek_frac(&mut self, f: f32) {
-        if let (Some(l), Ok(p)) = (self.length(), &mut self.play) {
+        let Some(l) = self.length() else { return };
+        if let Ok(p) = &mut self.eng().play {
             p.seek(l.mul_f32(f.clamp(0.0, 1.0)));
         }
     }
 
     pub fn toggle(&mut self) {
-        if let Ok(p) = &mut self.play {
+        if let Ok(p) = &mut self.eng().play {
             p.toggle();
         }
     }
 
     pub fn set_volume(&mut self, v: f32) {
-        if let Ok(p) = &mut self.play {
+        let mut e = self.eng();
+        e.volume = v;
+        if let Ok(p) = &mut e.play {
             p.set_volume(v);
         }
+        drop(e);
         self.volume_shown = Some(Instant::now());
     }
 
-    /// Per frame: pick up tags, move on at the end of a track. Returns true
-    /// when another track became current.
+    /// Per frame: pick up tags, and a track the playing thread went on to.
+    /// Returns true when another track became current.
     pub fn tick(&mut self, repeat: Repeat, volume: f32, ctx: &egui::Context) -> bool {
         if let Some(rx) = &self.loading {
             if let Ok((m, img)) = rx.try_recv() {
@@ -529,35 +570,64 @@ impl AudioState {
                 self.cover = img.map(|i| ctx.load_texture(format!("cover:{}", self.path().display()), i, egui::TextureOptions::LINEAR));
             }
         }
-        let Ok(p) = &self.play else { return false };
-        if !p.ended() || p.paused() {
+        let now = {
+            let mut e = self.eng();
+            e.repeat = repeat;
+            e.volume = volume;
+            e.index
+        };
+        if now == self.index {
             return false;
         }
-        if p.broken() {
-            self.play = Err(crate::i18n::tr("Can't play this file").to_string());
-            return false;
+        self.index = now;
+        self.cursor = now;
+        self.reveal = true;
+        self.read_tags(ctx);
+        true
+    }
+}
+
+/// Goes on at the end of each track, on its own thread, while the player lives.
+fn watch(engine: Weak<Mutex<Engine>>, tracks: Vec<PathBuf>, ctx: egui::Context) {
+    std::thread::Builder::new()
+        .name("polka-playlist".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(100));
+                let Some(engine) = engine.upgrade() else { return };
+                let mut e = engine.lock().unwrap_or_else(|e| e.into_inner());
+                if advance(&mut e, &tracks) {
+                    ctx.request_repaint();
+                }
+            }
+        })
+        .ok();
+}
+
+/// At a track's end: again, the next one, or stop. True when something changed.
+fn advance(e: &mut Engine, tracks: &[PathBuf]) -> bool {
+    let Ok(p) = &mut e.play else { return false };
+    if !p.ended() || p.paused() {
+        return false;
+    }
+    if p.broken() {
+        e.play = Err(crate::i18n::tr("Can't play this file").to_string());
+        return true;
+    }
+    let last = e.index + 1 >= tracks.len();
+    match e.repeat {
+        Repeat::One => {
+            let _ = p.load(Duration::ZERO, false);
         }
-        let last = self.index + 1 >= self.tracks.len();
-        match repeat {
-            Repeat::One => {
-                if let Ok(p) = &mut self.play {
-                    let _ = p.load(Duration::ZERO, false);
-                }
-                false
-            }
-            Repeat::Off if last => {
-                // Stop at the end, ready to play again.
-                if let Ok(p) = &mut self.play {
-                    p.pause();
-                }
-                false
-            }
-            _ => {
-                self.step(1, volume, ctx);
-                true
-            }
+        // Stop at the end, ready to play again.
+        Repeat::Off if last => p.pause(),
+        _ => {
+            e.index = (e.index + 1) % tracks.len().max(1);
+            e.play = Err(String::new());
+            e.play = Playback::start(&tracks[e.index], e.volume);
         }
     }
+    true
 }
 
 /// 3:07, 1:02:03.
@@ -610,15 +680,16 @@ mod tests {
 
         let ctx = egui::Context::default();
         let mut st = AudioState::open(a.clone(), vec![a.clone(), b.clone()], 0.5, &ctx);
-        assert!(st.play.is_ok());
-        // Runs in real time into the silent sink, then goes on to b.
+        assert!(st.loaded());
+        // Runs in real time into the silent sink, then goes on to b, by
+        // itself: no frames (a window out of sight) needed.
         let t0 = Instant::now();
-        while st.index == 0 && t0.elapsed() < Duration::from_secs(5) {
-            st.tick(Repeat::Off, 0.5, &ctx);
+        while st.eng().index == 0 && t0.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(st.index, 1, "moved on to the next track");
         let took = t0.elapsed().as_secs_f32();
+        assert!(st.tick(Repeat::Off, 0.5, &ctx), "the window sees the new track");
+        assert_eq!(st.index, 1, "moved on to the next track");
         assert!((0.5..1.2).contains(&took), "played in real time: {took}");
         st.seek_frac(0.5);
         let p = st.pos().as_secs_f32();

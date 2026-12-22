@@ -1,6 +1,13 @@
 //! हिन्दी.
 
 pub const T: &[(&str, &str)] = &[
+    ("Its disk isn't connected", "इसकी डिस्क जुड़ी नहीं है"),
+    ("Stopped: its disk isn't connected", "रुका हुआ: इसकी डिस्क जुड़ी नहीं है"),
+    ("Not enough space on the disk", "डिस्क पर पर्याप्त जगह नहीं है"),
+    ("needs", "चाहिए"),
+    ("Set as wallpaper", "वॉलपेपर बनाएँ"),
+    ("Wallpaper set", "वॉलपेपर लगा दिया गया"),
+    ("This desktop didn't take the wallpaper", "इस डेस्कटॉप ने वॉलपेपर नहीं लिया"),
     ("Convert to", "इसमें बदलें"),
     ("Left out", "छोड़े गए"),
     ("doesn't convert", "बदला नहीं जा सकता"),

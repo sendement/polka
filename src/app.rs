@@ -730,6 +730,8 @@ pub enum Cmd {
     BrowseArchive,
     /// A program (.exe, .desktop) as a non-Steam game.
     SteamAdd(PathBuf),
+    /// The picture as the desktop's wallpaper.
+    SetWallpaper(PathBuf),
     /// The shortcut written: with Steam restarted, or for its next start.
     SteamAddNow { s: crate::steam_add::Shortcut, restart: bool },
     /// A command in a terminal window of its own (installing, a script).
@@ -4048,8 +4050,13 @@ impl App {
         }
         if let Some(v) = &self.cur_tab().viewer {
             let mut items = vec![item(tr("Open in another app"), Cmd::OpenExternal)];
-            if matches!(&v.content, crate::viewer::Content::Image(_)) && v.strip.len() > 1 {
-                items.insert(0, item(tr("Preview strip"), Cmd::Submenu(SubMenu::Strip)));
+            if matches!(&v.content, crate::viewer::Content::Image(_)) {
+                if crate::viewer::image::is_image(&v.name) && v.source.is_none() {
+                    items.push(item(tr("Set as wallpaper"), Cmd::SetWallpaper(v.path.clone())));
+                }
+                if v.strip.len() > 1 {
+                    items.insert(0, item(tr("Preview strip"), Cmd::Submenu(SubMenu::Strip)));
+                }
             }
             if matches!(&v.content, crate::viewer::Content::Doc(d) if d.is_slides()) {
                 items.insert(0, item(tr("Slide show"), Cmd::SlideShow));
@@ -4104,6 +4111,9 @@ impl App {
             let lower = name.to_lowercase();
             if [".exe", ".bat", ".msi", ".desktop"].iter().any(|x| lower.ends_with(x)) && crate::steam::root().is_some() {
                 add(tr("Add to Steam"), Cmd::SteamAdd(path.clone()), true);
+            }
+            if local && crate::viewer::image::is_image(&name) {
+                add(tr("Set as wallpaper"), Cmd::SetWallpaper(path.clone()), true);
             }
             // A package (as its content shows) for this system's tool, or a
             // script to run.
@@ -5160,6 +5170,18 @@ impl App {
             Cmd::CloseViewer => self.request_close_viewer(),
             Cmd::RunInWindow { title, dir, cmd } => self.open_term_window(title, &dir, &cmd),
             Cmd::SteamAdd(path) => self.steam_add(&path),
+            Cmd::SetWallpaper(path) => {
+                let tx = self.msg_tx.clone();
+                let ctx = self.ctx.clone();
+                std::thread::spawn(move || {
+                    let m = match crate::wallpaper::set(&path) {
+                        Ok(()) => Msg::Toast(tr("Wallpaper set").to_string(), false),
+                        Err(e) => Msg::Toast(e, true),
+                    };
+                    let _ = tx.send(m);
+                    ctx.request_repaint();
+                });
+            }
             Cmd::SteamAddNow { s, restart } => self.steam_add_now(s, restart),
             Cmd::BrowseArchive => {
                 let cfg = self.cfg.clone();

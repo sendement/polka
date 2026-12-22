@@ -54,6 +54,7 @@ mod updates;
 mod usage;
 mod vfs;
 mod volumes;
+mod wallpaper;
 mod xcursor;
 mod view;
 mod viewer;

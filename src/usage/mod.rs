@@ -281,7 +281,8 @@ fn host_path(p: &Path) -> Option<PathBuf> {
     (shared && !own).then(|| p.to_path_buf())
 }
 
-/// Size and bytes used of the file system holding `p`.
+/// Size and bytes used of the file system holding `p`. Used counts what's
+/// kept back for root too (ext4's 5%): free is what one can still write.
 pub fn fs_space(p: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
@@ -291,7 +292,7 @@ pub fn fs_space(p: &Path) -> Option<(u64, u64)> {
     }
     let block = s.f_frsize as u64;
     let total = s.f_blocks as u64 * block;
-    let free = s.f_bfree as u64 * block;
+    let free = (s.f_bavail as u64 * block).min(total);
     (total > 0).then(|| (total, total - free))
 }
 

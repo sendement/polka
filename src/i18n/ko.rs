@@ -1,6 +1,13 @@
 //! 한국어.
 
 pub const T: &[(&str, &str)] = &[
+    ("Its disk isn't connected", "저장할 디스크가 연결되어 있지 않습니다"),
+    ("Stopped: its disk isn't connected", "중지됨: 저장할 디스크가 연결되어 있지 않음"),
+    ("Not enough space on the disk", "디스크 공간이 부족합니다"),
+    ("needs", "필요"),
+    ("Set as wallpaper", "배경화면으로 설정"),
+    ("Wallpaper set", "배경화면을 설정했습니다"),
+    ("This desktop didn't take the wallpaper", "이 데스크톱에서 배경화면을 설정하지 못했습니다"),
     ("Convert to", "변환 형식"),
     ("Left out", "제외됨"),
     ("doesn't convert", "변환할 수 없음"),

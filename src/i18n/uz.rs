@@ -1,6 +1,13 @@
 //! Oʻzbekcha (lotin).
 
 pub const T: &[(&str, &str)] = &[
+    ("Its disk isn't connected", "Uning diski ulanmagan"),
+    ("Stopped: its disk isn't connected", "To'xtatildi: uning diski ulanmagan"),
+    ("Not enough space on the disk", "Diskda joy yetarli emas"),
+    ("needs", "kerak"),
+    ("Set as wallpaper", "Fon rasmi qilish"),
+    ("Wallpaper set", "Fon rasmi o'rnatildi"),
+    ("This desktop didn't take the wallpaper", "Bu ish stoli fon rasmini qabul qilmadi"),
     ("Convert to", "Nimaga aylantirish"),
     ("Left out", "Chiqarib tashlangan"),
     ("doesn't convert", "aylantirib boʻlmaydi"),

@@ -74,6 +74,9 @@ pub enum State {
     Done,
     Paused,
     Error(String),
+    /// Its folder isn't there (its disk not plugged in): kept aside,
+    /// stopped, till it is.
+    Away,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -296,6 +299,9 @@ async fn run(set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, wake:
     use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions, SessionPersistenceConfig};
     let _ = std::fs::create_dir_all(&set.data);
     let _ = std::fs::create_dir_all(&set.folder);
+    let mut away = set_aside(&set.data);
+    let away_items = |away: &[Away]| away.iter().enumerate().map(|(k, a)| away_item(&set.data, k, a)).collect::<Vec<_>>();
+    let mut shown_away = away_items(&away);
     let mut opts = SessionOptions {
         fastresume: true,
         persistence: Some(SessionPersistenceConfig::Json { folder: Some(set.data.clone()) }),
@@ -324,6 +330,9 @@ async fn run(set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, wake:
     // Done downloading before: (said, stopped for not seeding).
     let mut was_done: HashMap<usize, bool> = HashMap::new();
     let mut first = true;
+    // Back from aside: not news when found done.
+    let mut back: std::collections::HashSet<usize> = Default::default();
+    let mut ticks = 0u32;
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let mut last_items: Vec<Item> = Vec::new();
     loop {
@@ -375,9 +384,25 @@ async fn run(set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, wake:
                         }
                     });
                 }
+                // (Set aside: nothing running to pause or move on.)
+                Req::Pause(id) | Req::Relocate(id, ..) if id >= AWAY => {}
                 Req::Pause(id) => {
                     if let Some(h) = session.get(id.into()) {
                         let _ = session.pause(&h).await;
+                    }
+                }
+                Req::Resume(id) if id >= AWAY => {
+                    let Some(a) = away.get(id - AWAY).cloned() else { continue };
+                    // Its disk here, the folder alone gone: downloaded anew.
+                    if !a.folder.exists() && !a.folder.parent().is_some_and(Path::exists) {
+                        snap.lock().unwrap().failed.push(format!("{}: {}", crate::i18n::tr("Its disk isn't connected"), a.folder.display()));
+                        continue;
+                    }
+                    if let Some(id) = bring_back(&session, &set.data, &a, false, &peers, &snap).await {
+                        back.insert(id);
+                        away.retain(|o| o.hash != a.hash);
+                        save_away(&set.data, &away);
+                        shown_away = away_items(&away);
                     }
                 }
                 Req::Resume(id) => {
@@ -412,6 +437,16 @@ async fn run(set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, wake:
                         Err(e) => snap.lock().unwrap().failed.push(format!("{e:#}")),
                     }
                 }
+                Req::Remove(id, _) if id >= AWAY => {
+                    if id - AWAY < away.len() {
+                        let a = away.remove(id - AWAY);
+                        for ext in ["torrent", "bitv"] {
+                            let _ = std::fs::remove_file(set.data.join(format!("{}.{ext}", a.hash)));
+                        }
+                        save_away(&set.data, &away);
+                        shown_away = away_items(&away);
+                    }
+                }
                 Req::Remove(id, files) => {
                     if let Err(e) = session.delete(id.into(), files).await {
                         snap.lock().unwrap().failed.push(format!("{e:#}"));
@@ -429,12 +464,33 @@ async fn run(set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, wake:
             session.stop().await;
             return;
         }
+        // Set aside, their disk plugged in again: on as they were.
+        ticks += 1;
+        if ticks % 8 == 0 && away.iter().any(|a| a.folder.exists()) {
+            for a in away.clone().into_iter().filter(|a| a.folder.exists()) {
+                if let Some(id) = bring_back(&session, &set.data, &a, a.paused, &peers, &snap).await {
+                    back.insert(id);
+                    away.retain(|o| o.hash != a.hash);
+                }
+            }
+            save_away(&set.data, &away);
+            shown_away = away_items(&away);
+        }
         // What the torrents are doing.
         let mut to_pause = Vec::new();
         let mut finished = Vec::new();
-        let items: Vec<Item> = session.with_torrents(|it| it.map(|(id, h)| item(id, h)).collect());
+        let mut items: Vec<Item> = session.with_torrents(|it| it.map(|(id, h)| item(id, h)).collect());
         for i in &items {
             let done = i.total > 0 && i.done >= i.total && !matches!(i.state, State::Starting | State::Error(_));
+            if back.contains(&i.id) {
+                if i.state == State::Starting {
+                    continue;
+                }
+                back.remove(&i.id);
+                if done {
+                    was_done.insert(i.id, false);
+                }
+            }
             match was_done.get(&i.id) {
                 None => {
                     // (Known already at the start: not news.)
@@ -460,6 +516,7 @@ async fn run(set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, wake:
             }
         }
         first = false;
+        items.extend(shown_away.iter().cloned());
         let changed = items != last_items;
         {
             let mut g = snap.lock().unwrap();
@@ -470,6 +527,31 @@ async fn run(set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, wake:
             wake();
         }
         last_items = items;
+    }
+}
+
+fn away_fallback(k: usize, a: &Away, name: String) -> Item {
+    Item { id: AWAY + k, name, folder: a.folder.clone(), total: 0, done: 0, uploaded: 0, down: 0.0, up: 0.0, peers: 0, seeders: 0, eta: None, state: State::Away, files: Vec::new() }
+}
+
+/// A torrent set aside, on the session's list again. Its id there.
+async fn bring_back(session: &std::sync::Arc<librqbit::Session>, data: &Path, a: &Away, paused: bool, peers: &[std::net::SocketAddr], snap: &Arc<Mutex<Snapshot>>) -> Option<usize> {
+    use librqbit::{AddTorrent, AddTorrentOptions};
+    let bytes = match std::fs::read(data.join(format!("{}.torrent", a.hash))) {
+        Ok(b) => b,
+        Err(e) => {
+            snap.lock().unwrap().failed.push(format!("{e:#}"));
+            return None;
+        }
+    };
+    let initial_peers = (!peers.is_empty()).then(|| peers.to_vec());
+    let opts = AddTorrentOptions { output_folder: Some(a.folder.to_string_lossy().into_owned()), only_files: a.only.clone(), overwrite: true, paused, initial_peers, ..Default::default() };
+    match session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await {
+        Ok(r) => r.into_handle().map(|h| h.id()),
+        Err(e) => {
+            snap.lock().unwrap().failed.push(format!("{e:#}"));
+            None
+        }
     }
 }
 
@@ -581,7 +663,110 @@ pub fn data_dir() -> PathBuf {
 
 /// Torrents remembered from before (worth starting the session for).
 pub fn any_remembered(data: &Path) -> bool {
-    std::fs::read_to_string(data.join("session.json")).is_ok_and(|s| s.contains("info_hash"))
+    std::fs::read_to_string(data.join("session.json")).is_ok_and(|s| s.contains("info_hash")) || !load_away(data).is_empty()
+}
+
+// ------------------------------------------------------------ set aside
+
+/// Ids from here on are torrents set aside (`State::Away`).
+const AWAY: usize = 1 << 40;
+
+/// A torrent whose folder was missing at the start (its disk not plugged
+/// in). Off the session's list, as the session can't start it and would
+/// lose it; its .torrent and what's downloaded (.bitv) stay beside.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+struct Away {
+    hash: String,
+    folder: PathBuf,
+    only: Option<Vec<usize>>,
+    paused: bool,
+}
+
+fn load_away(data: &Path) -> Vec<Away> {
+    std::fs::read_to_string(data.join("away.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn save_away(data: &Path, away: &[Away]) {
+    let path = data.join("away.json");
+    if away.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    if let Ok(text) = serde_json::to_string_pretty(away) {
+        let tmp = data.join("away.json.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(tmp, path);
+        }
+    }
+}
+
+/// Before the session starts: the torrents whose folder is gone taken off
+/// its list into away.json (with those set aside before).
+fn set_aside(data: &Path) -> Vec<Away> {
+    let mut away = load_away(data);
+    let path = data.join("session.json");
+    let Some(mut v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return away };
+    let Some(map) = v.get_mut("torrents").and_then(|t| t.as_object_mut()) else { return away };
+    let gone: Vec<String> = map.iter().filter(|(_, t)| t["output_folder"].as_str().is_some_and(|f| !Path::new(f).exists())).map(|(k, _)| k.clone()).collect();
+    if gone.is_empty() {
+        return away;
+    }
+    for k in gone {
+        let Some(t) = map.remove(&k) else { continue };
+        let Some(hash) = t["info_hash"].as_str() else { continue };
+        let only = t["only_files"].as_array().map(|a| a.iter().filter_map(|n| n.as_u64().map(|n| n as usize)).collect());
+        let a = Away { hash: hash.to_string(), folder: PathBuf::from(t["output_folder"].as_str().unwrap_or_default()), only, paused: t["is_paused"].as_bool().unwrap_or(false) };
+        away.retain(|o| o.hash != a.hash);
+        away.push(a);
+    }
+    // The list without them first: losing that is worse than a double.
+    save_away(data, &away);
+    if let Ok(text) = serde_json::to_string(&v) {
+        let tmp = data.join("session.json.polka-tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(tmp, &path);
+        }
+    }
+    away
+}
+
+/// A torrent set aside, as the page shows it (from its .torrent, and what
+/// its .bitv says is downloaded).
+fn away_item(data: &Path, k: usize, a: &Away) -> Item {
+    let bytes = std::fs::read(data.join(format!("{}.torrent", a.hash))).unwrap_or_default();
+    let mut name = tr_fallback(&a.hash);
+    let mut files = Vec::new();
+    let mut piece = 0u64;
+    if let Ok(t) = librqbit::torrent_from_bytes(&bytes) {
+        piece = t.info.data.piece_length as u64;
+        let Ok(info) = t.info.data.validate() else { return away_fallback(k, a, name) };
+        if let Some(n) = info.name() {
+            name = n.into_owned();
+        }
+        files = info
+            .iter_file_details()
+            .enumerate()
+            .filter(|(_, f)| !f.attrs().padding)
+            .map(|(i, f)| FileRow { path: f.filename.to_string(), len: f.len, done: 0, wanted: a.only.as_ref().is_none_or(|o| o.contains(&i)) })
+            .collect();
+    }
+    let total: u64 = files.iter().filter(|f| f.wanted).map(|f| f.len).sum();
+    let pieces: u64 = std::fs::read(data.join(format!("{}.bitv", a.hash))).map(|b| b.iter().map(|x| x.count_ones() as u64).sum()).unwrap_or(0);
+    Item {
+        id: AWAY + k,
+        name,
+        folder: a.folder.clone(),
+        total,
+        done: (pieces * piece).min(total),
+        uploaded: 0,
+        down: 0.0,
+        up: 0.0,
+        peers: 0,
+        seeders: 0,
+        eta: None,
+        state: State::Away,
+        files,
+    }
 }
 
 #[cfg(test)]
@@ -686,6 +871,90 @@ mod tests {
         std::thread::sleep(Duration::from_millis(800));
         assert!(e.items().is_empty());
         assert!(!folder.join("a.bin").exists());
+        drop(e);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+
+#[cfg(test)]
+mod away_tests {
+    use super::*;
+
+    fn wait<T>(secs: u64, mut f: impl FnMut() -> Option<T>) -> Option<T> {
+        for _ in 0..secs * 20 {
+            if let Some(v) = f() {
+                return Some(v);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        None
+    }
+
+    /// Downloaded onto a "disk", started again without it: kept, stopped,
+    /// and on again by itself once it's back.
+    #[test]
+    fn kept_while_its_disk_is_away() {
+        let base = std::env::temp_dir().join(format!("polka-away-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src/set");
+        std::fs::create_dir_all(&src).unwrap();
+        let a: Vec<u8> = (0..200_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        std::fs::write(src.join("a.bin"), &a).unwrap();
+        std::fs::write(src.join("b.bin"), &a[..50_000]).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (seeder, bytes, addr) = rt.block_on(async {
+            let opts = librqbit::SessionOptions {
+                dht: None,
+                disable_trackers: true,
+                disable_local_service_discovery: true,
+                persistence: None,
+                listen: Some(librqbit::ListenerOptions { listen_addr: ([127, 0, 0, 1], 0).into(), enable_upnp_port_forwarding: false, ..Default::default() }),
+                ..Default::default()
+            };
+            let s = librqbit::Session::new_with_opts(base.join("src"), opts).await.unwrap();
+            let (t, h) = s.create_and_serve_torrent(&src, librqbit::CreateTorrentOptions { name: None, trackers: vec![], piece_length: Some(16384) }).await.unwrap();
+            h.wait_until_initialized().await.unwrap();
+            let addr = s.listen_addr().unwrap();
+            (s, t.as_bytes().unwrap().to_vec(), addr)
+        });
+        let (mnt, disk) = (base.join("mnt"), base.join("mnt/disk"));
+        std::fs::create_dir_all(&disk).unwrap();
+        let set = Settings { folder: base.join("dl"), down: 0, up: 0, seed: false, data: base.join("data"), local_only: true, peers: vec![addr] };
+        let folder = disk.join("set");
+        let e = Engine::start(set.clone(), || {});
+        e.add(bytes, folder.clone(), None);
+        let it = wait(20, || e.items().into_iter().find(|i| i.state == State::Done)).unwrap_or_else(|| panic!("not downloaded: {:?}", e.items()));
+        let total = it.total;
+        drop(e);
+        drop(seeder);
+        std::thread::sleep(Duration::from_millis(500));
+
+        // Unplugged: the mount point empty, not to be written into.
+        let off = base.join("disk-off");
+        std::fs::rename(&disk, &off).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&mnt, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(any_remembered(&set.data));
+        let e = Engine::start(set.clone(), || {});
+        let it = wait(10, || e.items().into_iter().next()).expect("kept on the list");
+        assert_eq!(it.state, State::Away);
+        assert_eq!((it.name.as_str(), it.folder.clone(), it.total, it.done), ("set", folder.clone(), total, total));
+        assert!(!std::fs::read_to_string(set.data.join("session.json")).unwrap().contains("info_hash"), "off the session's own list");
+        // Resumed by hand while away: said why not.
+        e.resume(it.id);
+        let (_, failed) = wait(5, || Some(e.take_news()).filter(|n| !n.1.is_empty())).expect("a word on it");
+        assert!(failed[0].contains("disk"), "{failed:?}");
+        assert_eq!(e.items()[0].state, State::Away);
+
+        // Plugged in again: on by itself, what's there kept.
+        std::fs::set_permissions(&mnt, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&off, &disk).unwrap();
+        let it = wait(10, || e.items().into_iter().find(|i| i.state == State::Done)).unwrap_or_else(|| panic!("not back: {:?}", e.items()));
+        assert_eq!(it.done, total);
+        assert!(!set.data.join("away.json").exists());
+        let (fin, _) = e.take_news();
+        assert!(fin.is_empty(), "not news again: {fin:?}");
         drop(e);
         let _ = std::fs::remove_dir_all(&base);
     }

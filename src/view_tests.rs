@@ -8244,8 +8244,10 @@ fn torrents_screens() {
     h.state_mut().pane_mut().navigate(Location::Local(dir.join("chosen")), None, &cfg);
     settle(&mut h);
     shot(&mut h, "tr1-progress");
-    // (Shown on the file too; at 128 KiB/s it may already be whole.)
-    assert!(progress(&h, &first.join("beach.jpg")).is_some());
+    // (Shown on the file too; at 128 KiB/s it may already be whole. Under a
+    // loaded full run the whole torrent may be done by now: no figures then.)
+    let all_done = h.state().torrent_items().iter().all(|t| t.finished());
+    assert!(progress(&h, &first.join("beach.jpg")).is_some() || all_done, "{:?}", h.state().torrent_items());
     // Moved elsewhere in Polka meanwhile: it goes on there.
     std::fs::create_dir_all(dir.join("moved")).unwrap();
     h.state_mut().start(crate::ops::Op::Move { sources: vec![Location::Local(first.clone())], dest: crate::vfs::Dest::Dir(dir.join("moved")), policy: crate::ops::Conflict::Rename });

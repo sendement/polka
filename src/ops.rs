@@ -774,19 +774,74 @@ pub fn conflicts(sources: &[Location], dest: &Dest) -> Vec<String> {
 }
 
 fn transfer(sources: &[Location], dest: &Dest, mv: bool, policy: Conflict, job: &Job) -> io::Result<()> {
-    let mut total = 0;
+    let mut sizes = Vec::new();
     for s in sources {
-        total += match s {
+        sizes.push(match s {
             Location::Local(p) => tree_size_c(p, job)?,
             Location::Archive { archive, inner } => archive_subtree_size(archive, inner),
             Location::Search { .. } | Location::Steam(_) => 0,
-        };
+        });
     }
-    job.total.store(total, Ordering::Relaxed);
+    job.total.store(sizes.iter().sum(), Ordering::Relaxed);
+    if let Dest::Dir(d) = dest {
+        check_room(sources, &sizes, d, mv, policy)?;
+    }
     match dest {
         Dest::Dir(d) => transfer_to_dir(sources, d, mv, policy, job),
         Dest::Archive { archive, inner } => transfer_to_archive(sources, archive, inner, mv, policy, job),
     }
+}
+
+/// Space one may still write on the disk holding `dir`, and whether it's
+/// Btrfs (whose compression may fit more than that).
+fn room(dir: &Path) -> Option<(u64, bool)> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    const BTRFS: i64 = 0x9123_683E;
+    Some((s.f_bavail as u64 * s.f_bsize as u64, s.f_type as i64 == BTRFS))
+}
+
+/// Said before anything's written, not near the end: what's to come
+/// doesn't fit (moves within the disk take no room; what's replaced frees its own).
+fn check_room(sources: &[Location], sizes: &[u64], dest: &Path, mv: bool, policy: Conflict) -> io::Result<()> {
+    let Some((free, btrfs)) = room(dest) else { return Ok(()) };
+    if btrfs {
+        return Ok(());
+    }
+    let need = room_needed(sources, sizes, dest, mv, policy);
+    if need > free {
+        return Err(no_room(need, free));
+    }
+    Ok(())
+}
+
+/// Bytes the disk holding `dest` must take for this (`sizes`: the sources').
+fn room_needed(sources: &[Location], sizes: &[u64], dest: &Path, mv: bool, policy: Conflict) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let dev = dest.metadata().map(|m| m.dev()).ok();
+    let mut need = 0u64;
+    for (s, &size) in sources.iter().zip(sizes) {
+        if let Location::Local(p) = s {
+            if mv && p.symlink_metadata().ok().map(|m| m.dev()) == dev {
+                continue;
+            }
+        }
+        let freed = match (s.parent(), policy) {
+            (Some((_, name)), Conflict::Overwrite) => dest.join(&name).symlink_metadata().ok().filter(|m| m.is_file()).map_or(0, |m| m.len()),
+            _ => 0,
+        };
+        need += size.saturating_sub(freed);
+    }
+    need
+}
+
+fn no_room(need: u64, free: u64) -> io::Error {
+    use crate::app::human_size;
+    io::Error::new(io::ErrorKind::StorageFull, format!("{}: {} {}, {} {}", tr("Not enough space on the disk"), tr("needs"), human_size(need), tr("free"), human_size(free)))
 }
 
 fn transfer_to_dir(sources: &[Location], dest: &Path, mv: bool, policy: Conflict, job: &Job) -> io::Result<()> {
@@ -1156,17 +1211,26 @@ fn copy_tree(src: &Path, dst: &Path, job: &Job) -> io::Result<()> {
         let mut r = File::open(src)?;
         let mut w = File::create(dst)?;
         let mut buf = vec![0u8; 1 << 20];
-        loop {
-            let n = r.read(&mut buf)?;
-            if n == 0 {
-                break;
+        let copied = (|| -> io::Result<()> {
+            loop {
+                let n = r.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                w.write_all(&buf[..n])?;
+                job.tick(n as u64)?;
             }
-            w.write_all(&buf[..n])?;
-            if let Err(e) = job.tick(n as u64) {
-                drop(w);
-                let _ = std::fs::remove_file(dst);
-                return Err(e);
+            Ok(())
+        })();
+        if let Err(e) = copied {
+            // Half a file isn't kept: it would only take the room up.
+            drop(w);
+            let _ = std::fs::remove_file(dst);
+            if e.raw_os_error() == Some(libc::ENOSPC) {
+                let free = room(dst.parent().unwrap_or(Path::new("/"))).map_or(0, |r| r.0);
+                return Err(no_room(m.len(), free));
             }
+            return Err(e);
         }
         let _ = std::fs::set_permissions(dst, m.permissions());
     }
@@ -1541,6 +1605,28 @@ mod tests {
             let _ = std::fs::remove_dir_all(&src_root);
             let _ = std::fs::remove_dir_all(&dst_root);
         }
+    }
+
+    #[test]
+    fn room_counted_before_copying() {
+        let dir = std::env::temp_dir().join(format!("polka-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/sub")).unwrap();
+        std::fs::create_dir_all(dir.join("dst")).unwrap();
+        std::fs::write(dir.join("src/a"), vec![0u8; 1000]).unwrap();
+        std::fs::write(dir.join("src/sub/b"), vec![0u8; 300]).unwrap();
+        std::fs::write(dir.join("dst/a"), vec![0u8; 400]).unwrap();
+        let srcs = vec![Location::Local(dir.join("src/a")), Location::Local(dir.join("src/sub"))];
+        let need = |mv, policy| room_needed(&srcs, &[1000, 300], &dir.join("dst"), mv, policy);
+        assert_eq!(need(false, Conflict::Rename), 1300);
+        // What's replaced frees its own room.
+        assert_eq!(need(false, Conflict::Overwrite), 900);
+        // Moved within the disk: renamed, no room taken.
+        assert_eq!(need(true, Conflict::Rename), 0);
+        let e = no_room(5 << 30, 1 << 30);
+        assert_eq!(e.kind(), io::ErrorKind::StorageFull);
+        assert!(e.to_string().contains("5.0 GiB") && e.to_string().contains("1.0 GiB"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn names(loc: &Location) -> Vec<String> {

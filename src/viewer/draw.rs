@@ -1041,10 +1041,10 @@ fn draw_audio(ui: &mut Ui, a: &mut super::audio::AudioState, prefs: &ViewerPrefs
     if !extra.is_empty() {
         line(extra.join(" · "), 14.0, vis.weak_text_color(), &mut y);
     }
-    match &a.play {
-        Err(e) if !e.is_empty() => line(e.clone(), 15.0, vis.error_fg_color, &mut y),
-        Ok(p) if p.no_device.is_some() => line(format!("{}: {}", tr("No sound output"), p.no_device.as_deref().unwrap_or("")), 14.0, vis.error_fg_color, &mut y),
-        _ => {}
+    if let Some(e) = a.error() {
+        line(e, 15.0, vis.error_fg_color, &mut y);
+    } else if let Some(d) = a.no_device() {
+        line(format!("{}: {d}", tr("No sound output")), 14.0, vis.error_fg_color, &mut y);
     }
 
     // Progress: click or drag to seek.

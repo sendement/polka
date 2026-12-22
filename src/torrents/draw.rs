@@ -39,6 +39,7 @@ pub fn state_line(t: &Item) -> String {
         State::Paused => format!("{} · {pct} · {size}", tr("Paused")),
         State::Done => format!("{} · {size}", tr("Downloaded")),
         State::Error(e) => format!("{}: {e}", tr("Error")),
+        State::Away => format!("{} · {pct} · {size} · {}", tr("Stopped: its disk isn't connected"), t.folder.display()),
         State::Seeding => format!("{} · {size} · ↑ {} · {} {}", tr("Sharing"), super::speed(t.up), tr("peers:"), t.peers),
         State::Downloading => {
             let mut s = format!("{pct} · {size} · ↓ {} ↑ {} · {} {}", super::speed(t.down), super::speed(t.up), tr("peers:"), t.peers);
@@ -142,7 +143,7 @@ pub fn draw(ui: &mut Ui, items: &[Item], cursor: usize, error: Option<&str>, foc
             if button(ui, "↗", &["folder-open", "document-open-folder", "folder"], tr("Show in folder")) {
                 act = Some(Act::Reveal(i));
             }
-            let paused = matches!(t.state, State::Paused | State::Done | State::Error(_));
+            let paused = matches!(t.state, State::Paused | State::Done | State::Error(_) | State::Away);
             if button(ui, if paused { "▶" } else { "⏸" }, &[], if paused { tr("Resume") } else { tr("Pause") }) {
                 act = Some(Act::Toggle(i));
             }
@@ -154,7 +155,7 @@ pub fn draw(ui: &mut Ui, items: &[Item], cursor: usize, error: Option<&str>, foc
             let bar = Rect::from_min_size(pos2(tx, rect.min.y + 32.0), vec2(room, 6.0));
             ui.painter().rect_filled(bar, 3.0, vis.extreme_bg_color);
             let fill = match t.state {
-                State::Error(_) => vis.error_fg_color,
+                State::Error(_) | State::Away => vis.error_fg_color,
                 State::Paused | State::Done => vis.weak_text_color(),
                 State::Seeding => Color32::from_rgb(0x4c, 0xaf, 0x50),
                 _ => vis.selection.bg_fill,

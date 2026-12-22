@@ -1,6 +1,13 @@
 //! Қазақша.
 
 pub const T: &[(&str, &str)] = &[
+    ("Its disk isn't connected", "Оның дискісі қосылмаған"),
+    ("Stopped: its disk isn't connected", "Тоқтатылды: оның дискісі қосылмаған"),
+    ("Not enough space on the disk", "Дискіде орын жеткіліксіз"),
+    ("needs", "қажет"),
+    ("Set as wallpaper", "Түсқағаз ету"),
+    ("Wallpaper set", "Түсқағаз орнатылды"),
+    ("This desktop didn't take the wallpaper", "Бұл жұмыс үстелі түсқағазды қабылдамады"),
     ("Convert to", "Неге түрлендіру"),
     ("Left out", "Шығарылды"),
     ("doesn't convert", "түрлендірілмейді"),

@@ -1,6 +1,13 @@
 //! Русский.
 
 pub const T: &[(&str, &str)] = &[
+    ("Its disk isn't connected", "Её диск не подключён"),
+    ("Stopped: its disk isn't connected", "Остановлена: её диск не подключён"),
+    ("Not enough space on the disk", "Недостаточно места на диске"),
+    ("needs", "нужно"),
+    ("Set as wallpaper", "Сделать обоями"),
+    ("Wallpaper set", "Обои установлены"),
+    ("This desktop didn't take the wallpaper", "Это окружение не приняло обои"),
     ("Convert to", "Во что"),
     ("Left out", "Исключены"),
     ("doesn't convert", "не конвертируется"),

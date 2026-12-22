@@ -1,6 +1,13 @@
 //! 日本語.
 
 pub const T: &[(&str, &str)] = &[
+    ("Its disk isn't connected", "保存先のディスクが接続されていません"),
+    ("Stopped: its disk isn't connected", "停止中: 保存先のディスクが接続されていません"),
+    ("Not enough space on the disk", "ディスクの空き容量が足りません"),
+    ("needs", "必要"),
+    ("Set as wallpaper", "壁紙に設定"),
+    ("Wallpaper set", "壁紙を設定しました"),
+    ("This desktop didn't take the wallpaper", "このデスクトップでは壁紙を設定できませんでした"),
     ("Convert to", "変換先"),
     ("Left out", "除外"),
     ("doesn't convert", "変換できません"),

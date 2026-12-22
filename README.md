@@ -70,7 +70,9 @@ instead: Settings → "Open in Polka"):
   keyboard, search and replace by words or regular expressions (Ctrl+H; `$1` groups); Markdown rendered as on GitHub
   (pictures from the web too, through `curl`; a switch in the settings keeps it offline) or as source;
   paste from the pad reads the system clipboard
-- Pictures: zoom, pan, EXIF rotation, browsing the folder; animated X cursors with their hotspot
+- Pictures: zoom, pan, EXIF rotation, browsing the folder; animated X cursors with their hotspot;
+  △ "Set as wallpaper" (KDE, GNOME, Cinnamon, MATE, XFCE, LXQt, Hyprland with caelestia, swww or
+  hyprpaper, else the desktop portal)
 - Music: mp3, flac, ogg, m4a/aac, alac, wav, aiff and more (Symphonia); Opus, WMA, APE and other
   formats through `ffmpeg` if installed. Tags and cover art (embedded or `cover.jpg` next to the
   tracks), the folder as a playlist, repeat, volume. Music keeps playing in a background tab.

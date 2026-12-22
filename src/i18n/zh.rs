@@ -1,6 +1,13 @@
 //! 中文 (简体).
 
 pub const T: &[(&str, &str)] = &[
+    ("Its disk isn't connected", "它的磁盘未连接"),
+    ("Stopped: its disk isn't connected", "已停止：它的磁盘未连接"),
+    ("Not enough space on the disk", "磁盘空间不足"),
+    ("needs", "需要"),
+    ("Set as wallpaper", "设为壁纸"),
+    ("Wallpaper set", "壁纸已设置"),
+    ("This desktop didn't take the wallpaper", "此桌面环境未接受该壁纸"),
     ("Convert to", "转换为"),
     ("Left out", "已排除"),
     ("doesn't convert", "无法转换"),
