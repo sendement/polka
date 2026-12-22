@@ -38,7 +38,7 @@ makedepends=('cargo')
 # Rust links with lld here; GCC LTO objects from C build scripts break that.
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('b73847a8744ed742d1a4dc20d575a4fc7efa5606a0431813793c4c60e8be2081')
+sha256sums=('09887e955bf1b0f8d1791c93cd3723c1a828df385a78ba61b9f5b3aa81102f0f')
 
 prepare() {
   cd "$pkgname-$pkgver"
@@ -51,6 +51,8 @@ build() {
   cd "$pkgname-$pkgver"
   export CARGO_HOME="$srcdir/cargo-home"
   export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build"
+  # Its own copy of aws-lc: the system's has other symbol names.
+  export AWS_LC_SYS_USE_SYSTEM=0
   cargo build --frozen --release
 }
 
@@ -58,6 +60,8 @@ check() {
   cd "$pkgname-$pkgver"
   export CARGO_HOME="$srcdir/cargo-home"
   export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build"
+  # Its own copy of aws-lc: the system's has other symbol names.
+  export AWS_LC_SYS_USE_SYSTEM=0
   POLKA_NO_GAMEPAD=1 cargo test --frozen --release
 }
 
