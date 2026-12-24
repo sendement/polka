@@ -66,3 +66,6 @@ tree-sitter-cmake = "0.7"
 tree-sitter-sequel = "0.3"
 tree-sitter-qmljs = "0.3"
 tree-sitter-glsl = "0.2"
+# The torrent client: its engine, and the runtime it runs on.
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }

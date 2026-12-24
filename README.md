@@ -172,6 +172,11 @@ way the terminal can:
   is made up as you go and put back on leaving, with its colours. Letters it lacks (Cyrillic) come
   from the system's other console fonts (the `kbd` package).
 
+Torrents (`t`, or F10 → Torrents) are the window's own list and settings: a `.torrent` file opened in
+the panes or a magnet link (`m` on the page, or as the program's argument) asks which files and
+where to, Enter pauses and resumes, F9 has the rest. One Polka downloads at a time: a second one,
+window or terminal, says so and takes over once the first is closed.
+
 F10 → Settings chooses the language, the icon theme and the colour of folders for the terminal; left at
 "Default" they are the window's.
 
@@ -186,7 +191,7 @@ made of dots in 16 colours picked for each picture. `i` (or Alt+Enter) shows the
 what a folder holds.
 
 ```sh
-polka-tui [--icons=MODE] [DIR | ARCHIVE]
+polka-tui [--icons=MODE] [DIR | ARCHIVE | TORRENT | MAGNET LINK]
 ```
 
 ## Steam

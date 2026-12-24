@@ -1,6 +1,7 @@
 //! Қазақша.
 
 pub const T: &[(&str, &str)] = &[
+    ("Another Polka has the torrents. They go on here once it's closed.", "Торренттермен басқа Polka айналысуда. Ол жабылғанда осында жалғасады."),
     ("Folder color", "Қалта түсі"),
     ("There's no desktop here to open it in", "Мұнда оны ашатын жұмыс үстелі жоқ"),
     ("Its disk isn't connected", "Оның дискісі қосылмаған"),

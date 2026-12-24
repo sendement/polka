@@ -14,6 +14,7 @@ use ratatui::layout::{Position, Rect};
 
 use crate::icons::{Icons, Mode};
 use crate::pane::Pane;
+use crate::torrents::Torrents;
 use crate::view::{self, Out, Viewer, What};
 
 /// What the app is told.
@@ -58,6 +59,12 @@ pub enum Cmd {
     Refresh,
     Cancel,
     Quit,
+    /// The page, or the panes again.
+    Torrents,
+    TorrentMagnet,
+    TorrentToggle,
+    TorrentReveal,
+    TorrentRemove(usize, bool),
 }
 
 pub struct Menu {
@@ -107,6 +114,9 @@ pub enum AskFor {
     Rename(String),
     NewFolder,
     Find,
+    Magnet,
+    /// Where the torrent being added goes.
+    TorrentFolder,
 }
 
 /// Facts about the chosen, and what is being counted.
@@ -121,6 +131,7 @@ pub enum Overlay {
     Props(Props),
     Menu(Menu),
     Ask(Ask),
+    Torrent(Box<polka_core::torrents::AddDlg>),
 }
 
 pub struct Tab {
@@ -168,6 +179,7 @@ pub struct App {
     pub jobs: Vec<Arc<Job>>,
     pub overlay: Option<Overlay>,
     pub viewer: Option<Viewer>,
+    pub torrents: Torrents,
     /// Said lately: (text, an error).
     pub msg: Option<(String, bool, Instant)>,
     pub quit: bool,
@@ -179,7 +191,7 @@ pub struct App {
     pub band: Option<Band>,
     pub areas: Areas,
     last_click: Option<(Instant, usize, usize)>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    pub wake: Arc<dyn Fn() + Send + Sync>,
     last_look: Instant,
 }
 
@@ -201,6 +213,7 @@ impl App {
             jobs: Vec::new(),
             overlay: None,
             viewer: None,
+            torrents: Torrents::new(&Default::default()),
             msg: None,
             quit: false,
             prefs: Prefs::default(),
@@ -248,6 +261,10 @@ impl App {
         let finished: Vec<Arc<Job>> = self.jobs.iter().filter(|j| j.finished_at.lock().unwrap().is_some()).cloned().collect();
         self.jobs.retain(|j| j.finished_at.lock().unwrap().is_none());
         for j in finished {
+            // Torrents whose files were moved go on from there.
+            if let (Some((step, _)), Some(e)) = (j.history.lock().unwrap().take(), &mut self.torrents.engine) {
+                e.moved(&step.moved);
+            }
             match j.result.lock().unwrap().clone() {
                 Some(Err(e)) if !j.cancel.load(std::sync::atomic::Ordering::Relaxed) => self.say(format!("{}: {e}", j.label), true),
                 _ => {
@@ -257,6 +274,8 @@ impl App {
                 }
             }
         }
+        // (After the jobs: a move that ended has moved its torrents.)
+        self.tick_torrents();
         // Folders changed (by a job, or by someone else).
         if self.jobs.len() != before || self.last_look.elapsed() > Duration::from_secs(1) {
             self.last_look = Instant::now();
@@ -288,6 +307,9 @@ impl App {
         }
         if self.viewer.is_some() && self.overlay.is_none() {
             return self.viewer_key(k);
+        }
+        if self.torrents.shown && self.overlay.is_none() {
+            return self.torrents_key(k);
         }
         let a = match k.code {
             KeyCode::Up | KeyCode::Char('k') if !ctrl => Some(Action::Up),
@@ -328,6 +350,7 @@ impl App {
             (KeyCode::Char('w'), true) => Cmd::CloseTab,
             (KeyCode::Char('r'), true) => Cmd::Refresh,
             (KeyCode::Char('q'), _) => Cmd::Quit,
+            (KeyCode::Char('t'), false) => Cmd::Torrents,
             (KeyCode::F(2), _) => Cmd::Rename,
             (KeyCode::F(3), _) => Cmd::ToggleDual,
             (KeyCode::F(4) | KeyCode::Char('v'), false) => Cmd::ToggleTiles,
@@ -371,6 +394,9 @@ impl App {
             }
             return;
         }
+        if let Some(Overlay::Torrent(_)) = &self.overlay {
+            return self.torrent_add_action(a);
+        }
         if let Some(o) = &self.overlay {
             if a == Action::Back || (a == Action::Accept && matches!(o, Overlay::Props(_))) {
                 self.overlay = None;
@@ -389,6 +415,9 @@ impl App {
                 }
             }
             return;
+        }
+        if self.torrents.shown {
+            return self.torrents_action(a);
         }
         let hidden = self.hidden;
         match a {
@@ -516,6 +545,9 @@ impl App {
             }
             return;
         }
+        if let Some(Overlay::Torrent(_)) = &self.overlay {
+            return self.torrent_add_mouse(m);
+        }
         if self.overlay.is_some() {
             if matches!(self.overlay, Some(Overlay::Props(_))) && matches!(m.kind, MouseEventKind::Down(_)) {
                 self.overlay = None;
@@ -532,6 +564,9 @@ impl App {
                 _ => {}
             }
             return;
+        }
+        if self.torrents.shown {
+            return self.torrents_mouse(m);
         }
         let side = (0..2).find(|&s| (s == 0 || self.dual) && self.areas.lists[s].contains(at));
         match m.kind {
@@ -664,7 +699,7 @@ impl App {
         self.overlay = Some(Overlay::Menu(Menu { title, items, cursor: 0, top: 0, back: None }));
     }
 
-    fn app_menu(&mut self) {
+    pub fn app_menu(&mut self) {
         let items = vec![
             (tr("New tab").into(), Cmd::NewTab),
             (tr("Close tab").into(), Cmd::CloseTab),
@@ -672,6 +707,7 @@ impl App {
             (checked(tr("Tiles"), self.tiles), Cmd::ToggleTiles),
             (checked(tr("Show hidden files"), self.hidden), Cmd::ToggleHidden),
             (tr("Refresh").into(), Cmd::Refresh),
+            (checked(tr("Torrents"), self.torrents.shown), Cmd::Torrents),
             (tr("Settings").into(), Cmd::Settings(0)),
             (tr("Quit").into(), Cmd::Quit),
         ];
@@ -730,6 +766,7 @@ impl App {
                     self.view(view::Kind::Text, &p);
                 }
             }
+            Cmd::Torrents | Cmd::TorrentMagnet | Cmd::TorrentToggle | Cmd::TorrentReveal | Cmd::TorrentRemove(..) => self.torrents_cmd(cmd),
             Cmd::Settings(at) => self.settings(at),
             Cmd::Choose(p) => self.choose(p),
             Cmd::Set(p, v) => {
@@ -906,6 +943,9 @@ impl App {
         if vfs::is_archive_name(&e.name) && loc.local_path().is_some() {
             return self.pane_mut().go(vfs::archive_loc(path), None, hidden);
         }
+        if self.torrents.on && polka_core::torrents::is_torrent_file(&path) {
+            return self.torrent_add(polka_core::torrents::Source::File(path));
+        }
         match view::kind(&path, &e.name) {
             Some(k) => self.view(k, &path),
             None => self.launch(&path),
@@ -971,6 +1011,9 @@ impl App {
             }
             return;
         }
+        if matches!(a.for_, AskFor::Magnet | AskFor::TorrentFolder) {
+            return self.torrent_answer(a);
+        }
         let name = a.text.trim().to_string();
         if name.is_empty() || name.contains('/') {
             return self.say(tr("Type a file name"), true);
@@ -984,11 +1027,14 @@ impl App {
                 }
                 std::fs::rename(dir.join(old), dir.join(&name))
             }
-            AskFor::Find => return,
+            AskFor::Find | AskFor::Magnet | AskFor::TorrentFolder => return,
             AskFor::NewFolder => std::fs::create_dir(dir.join(&name)),
         };
         match r {
             Ok(()) => {
+                if let (AskFor::Rename(old), Some(e)) = (&a.for_, &mut self.torrents.engine) {
+                    e.moved(&[(dir.join(old), dir.join(&name))]);
+                }
                 let hidden = self.hidden;
                 let p = self.pane_mut();
                 p.load(hidden);
@@ -1001,6 +1047,11 @@ impl App {
     }
 
     pub fn start(&mut self, op: Op) {
+        // Torrents downloading into what's moved wait for it.
+        if let (Op::Move { sources, .. }, Some(e)) = (&op, &mut self.torrents.engine) {
+            let paths: Vec<_> = sources.iter().filter_map(|s| s.local_path().map(|p| p.to_path_buf())).collect();
+            e.before_move(&paths);
+        }
         let w = self.wake.clone();
         let job = ops::spawn(op, move || w());
         self.jobs.push(job);

@@ -6,6 +6,7 @@ mod art;
 mod icons;
 mod pane;
 mod probe;
+mod torrents;
 mod ui;
 mod view;
 mod vt;
@@ -112,7 +113,7 @@ fn prefs(t: &toml::Table) -> Prefs {
     Prefs { language: text("language"), icon_theme: text("icon_theme"), folder_color: text("folder_color") }
 }
 
-const HELP: &str = "polka-tui [--icons=MODE] [FOLDER | ARCHIVE]
+const HELP: &str = "polka-tui [--icons=MODE] [FOLDER | ARCHIVE | TORRENT | MAGNET LINK]
 
 The Polka file manager in the terminal.
 
@@ -146,10 +147,15 @@ fn main() -> std::io::Result<()> {
     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         let _ = wake_tx.send(());
     });
-    let mut app = App::new(start_place(place), wake.clone());
+    // A magnet link (or a .torrent file) is for the torrents.
+    let torrent = place.as_ref().and_then(|p| polka_core::torrents::Source::parse(&p.to_string_lossy()));
+    let mut app = App::new(start_place(place.filter(|_| torrent.is_none())), wake.clone());
     let kept = View::load();
     kept.give(&mut app);
-    app.window = prefs(&window_settings());
+    let window = window_settings();
+    app.window = prefs(&window);
+    let set: polka_core::torrents::TorrentPrefs = window.get("torrent").and_then(|t| t.clone().try_into().ok()).unwrap_or_default();
+    app.torrents = torrents::Torrents::new(&set);
 
     app.desktop = ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
     let mut term = ratatui::try_init()?;
@@ -170,6 +176,10 @@ fn main() -> std::io::Result<()> {
         app.icons.use_console(Some(c), &old);
     }
     app.use_prefs();
+    app.torrents_autostart();
+    if let Some(src) = torrent {
+        app.torrent_add(src);
+    }
     // From here on what's typed goes to the thread (the questions above
     // read their answers themselves).
     spawn_terminal_reader(tx.clone());

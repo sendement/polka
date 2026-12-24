@@ -2,8 +2,8 @@
 
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
-use super::app::{AddDlg, AddEv, Node, Ticked};
-use super::{Item, State};
+use super::app::AddEv;
+use super::{AddDlg, Item, Node, State, Ticked, state_line};
 use crate::app::human_size;
 use crate::i18n::tr;
 use crate::view::{elided_text, paint_row_bg};
@@ -28,27 +28,6 @@ fn header_button(ui: &mut Ui, r: Rect, label: &str, tip: &str) -> bool {
     }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(15.0), vis.text_color());
     resp.clicked()
-}
-
-/// How a torrent is doing, in words.
-pub fn state_line(t: &Item) -> String {
-    let size = if t.finished() { human_size(t.total) } else { format!("{} / {}", human_size(t.done), human_size(t.total)) };
-    let pct = format!("{:.0}%", t.fraction() * 100.0);
-    match &t.state {
-        State::Starting => format!("{} · {}", tr("Starting…"), size),
-        State::Paused => format!("{} · {pct} · {size}", tr("Paused")),
-        State::Done => format!("{} · {size}", tr("Downloaded")),
-        State::Error(e) => format!("{}: {e}", tr("Error")),
-        State::Away => format!("{} · {pct} · {size} · {}", tr("Stopped: its disk isn't connected"), t.folder.display()),
-        State::Seeding => format!("{} · {size} · ↑ {} · {} {}", tr("Sharing"), super::speed(t.up), tr("peers:"), t.peers),
-        State::Downloading => {
-            let mut s = format!("{pct} · {size} · ↓ {} ↑ {} · {} {}", super::speed(t.down), super::speed(t.up), tr("peers:"), t.peers);
-            if let Some(e) = t.eta {
-                s.push_str(&format!(" · {} {}", super::eta(e), tr("left")));
-            }
-            s
-        }
-    }
 }
 
 pub fn draw(ui: &mut Ui, items: &[Item], cursor: usize, error: Option<&str>, focused: bool, icons: &mut crate::icons::Icons) -> Option<Act> {
@@ -93,7 +72,7 @@ pub fn draw(ui: &mut Ui, items: &[Item], cursor: usize, error: Option<&str>, foc
         ui.painter().layout_job(job)
     };
     if let Some(e) = error {
-        let g = wrapped(ui, format!("{}: {e}", tr("The torrent client couldn't start")), 15.0, vis.error_fg_color);
+        let g = wrapped(ui, e.to_string(), 15.0, vis.error_fg_color);
         ui.painter().galley(pos2(area.center().x, area.center().y - g.size().y / 2.0), g, vis.error_fg_color);
         return act;
     }

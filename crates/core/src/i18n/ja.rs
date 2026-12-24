@@ -1,6 +1,7 @@
 //! 日本語.
 
 pub const T: &[(&str, &str)] = &[
+    ("Another Polka has the torrents. They go on here once it's closed.", "別の Polka がトレントを使用中です。閉じるとここで続行されます。"),
     ("Folder color", "フォルダーの色"),
     ("There's no desktop here to open it in", "ここには開くためのデスクトップがありません"),
     ("Its disk isn't connected", "保存先のディスクが接続されていません"),

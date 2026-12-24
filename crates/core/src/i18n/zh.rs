@@ -1,6 +1,7 @@
 //! 中文 (简体).
 
 pub const T: &[(&str, &str)] = &[
+    ("Another Polka has the torrents. They go on here once it's closed.", "另一个 Polka 正在处理种子。它关闭后会在这里继续。"),
     ("Folder color", "文件夹颜色"),
     ("There's no desktop here to open it in", "这里没有可用来打开它的桌面"),
     ("Its disk isn't connected", "它的磁盘未连接"),

@@ -42,6 +42,9 @@ impl H {
         }
         let mut app = App::new(Location::Local(dir.clone()), Arc::new(|| {}));
         app.window.language = Some("en".into());
+        // (Never the user's own torrents, nor the internet.)
+        let set = polka_core::torrents::Settings { folder: dir.join("dl"), down: 0, up: 0, seed: false, data: dir.join(".data"), local_only: true, peers: Vec::new() };
+        app.torrents.set = set;
         // The other pane starts in a folder of the test's own too.
         app.tabs[0].panes[1].go(Location::Local(dir.clone()), None, false);
         let mut h = H { app, term: Terminal::new(TestBackend::new(100, 20)).unwrap(), dir };
@@ -548,6 +551,124 @@ fn other_files_go_to_other_programs() {
     h.app.desktop = true;
     h.press(KeyCode::Enter);
     assert!(h.app.viewer.is_none() && polka_core::launch::LAUNCHED.with(|l| l.borrow()[0].contains("song.mp3")));
+}
+
+// ---------------------------------------------------------------- torrents
+
+/// Shares a folder "Holiday" over localhost; its .torrent and address.
+fn seeder(base: &std::path::Path) -> (tokio::runtime::Runtime, Arc<librqbit::Session>, Vec<u8>, std::net::SocketAddr) {
+    let src = base.join(".seed/Holiday");
+    std::fs::create_dir_all(src.join("extra")).unwrap();
+    std::fs::write(src.join("beach.jpg"), (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect::<Vec<_>>()).unwrap();
+    std::fs::write(src.join("extra/notes.txt"), "notes").unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (s, bytes, addr) = rt.block_on(async {
+        let opts = librqbit::SessionOptions {
+            dht: None,
+            disable_trackers: true,
+            disable_local_service_discovery: true,
+            persistence: None,
+            listen: Some(librqbit::ListenerOptions { listen_addr: ([127, 0, 0, 1], 0).into(), enable_upnp_port_forwarding: false, ..Default::default() }),
+            ..Default::default()
+        };
+        let s = librqbit::Session::new_with_opts(base.join(".seed"), opts).await.unwrap();
+        let (t, h) = s.create_and_serve_torrent(&src, librqbit::CreateTorrentOptions { name: None, trackers: vec![], piece_length: Some(16384) }).await.unwrap();
+        h.wait_until_initialized().await.unwrap();
+        let addr = s.listen_addr().unwrap();
+        (s, t.as_bytes().unwrap().to_vec(), addr)
+    });
+    (rt, s, bytes, addr)
+}
+
+#[test]
+fn a_torrent_is_added_watched_moved_and_removed() {
+    use crate::app::{Cmd, Overlay};
+    let mut h = H::new("torrent", &["there/"]);
+    let (_rt, _seed, bytes, addr) = seeder(&h.dir);
+    h.app.torrents.set.peers = vec![addr];
+    let again = bytes.clone();
+    h.put("h.torrent", bytes);
+    h.press(KeyCode::Enter);
+    let tick = |h: &mut H| h.app.handle(Ev::Tick);
+    h.look_for("its files", |h| {
+        tick(h);
+        h.draw();
+        h.screen().contains("[✓] beach.jpg")
+    });
+    let s = h.screen();
+    assert!(s.contains("Holiday") && s.contains("[✓] extra/") && s.contains("Save to: ") && s.contains("Download · 2 files"), "{s}");
+    // Into the folder, its file out; up again: none of it.
+    h.press(KeyCode::Home);
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Char(' '));
+    assert!(h.screen().contains("[ ] notes.txt"), "{}", h.screen());
+    h.press(KeyCode::Esc);
+    assert!(h.screen().contains("[ ] extra/") && h.screen().contains("Download · 1 file"), "{}", h.screen());
+    // A place typed; left with Esc it stays as it was.
+    h.press(KeyCode::Home);
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Esc);
+    tick(&mut h);
+    assert!(matches!(&h.app.overlay, Some(Overlay::Torrent(d)) if d.dests.len() == 2));
+    h.press(KeyCode::Enter);
+    h.type_text("/mine");
+    h.press(KeyCode::Enter);
+    let want = h.dir.join("dl/mine");
+    assert!(matches!(&h.app.overlay, Some(Overlay::Torrent(d)) if d.dest_folder() == want));
+    h.press(KeyCode::F(10));
+    assert!(h.app.torrents.shown);
+    h.look_for("it downloaded", |h| {
+        tick(h);
+        h.draw();
+        h.app.torrents.items().first().is_some_and(|t| t.finished()) && h.screen().contains("Downloaded: Holiday")
+    });
+    let s = h.screen();
+    assert!(s.contains(" Holiday") && s.contains("████"), "{s}");
+    let at = want.join("Holiday");
+    assert_eq!(std::fs::metadata(at.join("beach.jpg")).unwrap().len(), 300_000);
+    // Moved in the panes: it knows where to.
+    let to = h.dir.join("there");
+    h.app.start(polka_core::ops::Op::Move { sources: vec![Location::Local(at.clone())], dest: polka_core::vfs::Dest::Dir(to.clone()), policy: polka_core::ops::Conflict::Rename });
+    h.look_for("it went along", |h| {
+        tick(h);
+        h.app.torrents.items().first().is_some_and(|t| t.folder == to.join("Holiday") && t.finished())
+    });
+    h.app.run(Cmd::TorrentReveal);
+    assert!(!h.app.torrents.shown);
+    assert_eq!(h.app.pane().loc, Location::Local(to.join("Holiday")));
+
+    // Another Polka on the same list waits, and has it once this one's gone.
+    let mut o = H::new("torrent-second", &[]);
+    o.app.torrents.set = h.app.torrents.set.clone();
+    o.press(KeyCode::Char('t'));
+    o.look_for("it waits", |h| h.screen().contains("Another Polka has the torrents"));
+    h.app.torrents.engine = None;
+    o.look_for("it took over", |h| h.screen().contains("Holiday"));
+    // Added again: said why not, and only to be closed.
+    o.app.torrent_add(polka_core::torrents::Source::Bytes(again));
+    o.look_for("why not", |h| {
+        h.app.handle(Ev::Tick);
+        h.draw();
+        h.screen().contains("Already in the list: Holiday")
+    });
+    o.press(KeyCode::Enter);
+    assert!(matches!(o.app.overlay, Some(Overlay::Torrent(_))));
+    o.press(KeyCode::Esc);
+    // Off the list, its files gone too.
+    o.press(KeyCode::Delete);
+    assert!(o.screen().contains("Remove with its files"), "{}", o.screen());
+    o.press(KeyCode::Down);
+    o.press(KeyCode::Enter);
+    o.look_for("it's gone", |h| h.app.torrents.items().is_empty());
+    assert!(!to.join("Holiday/beach.jpg").exists());
+    o.press(KeyCode::Char('m'));
+    o.type_text("nonsense");
+    o.press(KeyCode::Enter);
+    assert!(o.app.msg.as_ref().unwrap().1);
+    o.press(KeyCode::Esc);
+    assert!(!o.app.torrents.shown);
 }
 
 // ---------------------------------------------------------------- settings

@@ -3,146 +3,11 @@
 
 use std::path::PathBuf;
 
-use super::{Engine, Peek, Settings, Source, State};
+use super::{AddDlg, Engine, Node, Settings, Source, State};
 use crate::app::{App, Cmd, Focus, Menu, MenuItem, Osk, OskPurpose, Overlay, item};
 use crate::i18n::tr;
 use crate::input::Action;
 use crate::vfs::Location;
-
-/// Adding a torrent: its files to choose, where it goes.
-pub struct AddDlg {
-    /// The engine's look inside it.
-    pub peek: u64,
-    /// What it came from (a file's name, "Magnet link").
-    pub title: String,
-    pub magnet: bool,
-    /// Once looked inside.
-    pub name: String,
-    pub files: Vec<(String, u64, bool)>,
-    pub bytes: Vec<u8>,
-    pub error: Option<String>,
-    /// 0: where it goes; then the files.
-    pub cursor: usize,
-    /// Places it can go (the downloads folder, the one the panes show, one
-    /// typed), and the one chosen.
-    pub dests: Vec<PathBuf>,
-    pub dest: usize,
-    pub scrolled: Option<usize>,
-    /// Tiles a line (as last drawn), for ↑ ↓.
-    pub per_line: usize,
-    /// The folder of the torrent shown ("": its top).
-    pub dir: String,
-}
-
-/// A tile of the add window: up a level, a folder of the torrent (its
-/// path in it, and name), a file (its number).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Node {
-    Up,
-    Dir(String, String),
-    File(usize),
-}
-
-/// How much of a folder is chosen.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Ticked {
-    All,
-    Some,
-    None,
-}
-
-impl AddDlg {
-    pub fn dest_folder(&self) -> &std::path::Path {
-        &self.dests[self.dest.min(self.dests.len() - 1)]
-    }
-
-    /// A place typed: chosen (offered from then on).
-    pub fn set_dest(&mut self, p: PathBuf) {
-        match self.dests.iter().position(|d| *d == p) {
-            Some(i) => self.dest = i,
-            None => {
-                self.dests.push(p);
-                self.dest = self.dests.len() - 1;
-            }
-        }
-    }
-
-    pub fn ready(&self) -> bool {
-        !self.bytes.is_empty()
-    }
-
-    pub fn chosen(&self) -> (usize, u64) {
-        self.files.iter().filter(|f| f.2).fold((0, 0), |(n, s), f| (n + 1, s + f.1))
-    }
-
-    pub fn toggle(&mut self, i: usize) {
-        if let Some(f) = self.files.get_mut(i) {
-            f.2 = !f.2;
-        }
-    }
-
-    /// The files within folder `dir` of the torrent ("": all of them).
-    pub fn under(&self, dir: &str) -> Vec<usize> {
-        (0..self.files.len()).filter(|&i| dir.is_empty() || self.files[i].0.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))).collect()
-    }
-
-    /// What the folder shown holds: up a level (inside one), its folders
-    /// (by name), its files (in the torrent's order).
-    pub fn listing(&self) -> Vec<Node> {
-        let mut dirs: Vec<String> = Vec::new();
-        let mut files = Vec::new();
-        for i in self.under(&self.dir) {
-            let rest = if self.dir.is_empty() { self.files[i].0.as_str() } else { &self.files[i].0[self.dir.len() + 1..] };
-            match rest.split_once('/') {
-                Some((d, _)) if !dirs.iter().any(|x| x == d) => dirs.push(d.to_string()),
-                Some(_) => {}
-                None => files.push(Node::File(i)),
-            }
-        }
-        dirs.sort_by_key(|d| d.to_lowercase());
-        let mut v = Vec::new();
-        if !self.dir.is_empty() {
-            v.push(Node::Up);
-        }
-        v.extend(dirs.into_iter().map(|d| Node::Dir(if self.dir.is_empty() { d.clone() } else { format!("{}/{d}", self.dir) }, d)));
-        v.extend(files);
-        v
-    }
-
-    /// How much of a folder is chosen; its files' count and size.
-    pub fn dir_state(&self, dir: &str) -> (Ticked, usize, u64) {
-        let idx = self.under(dir);
-        let on = idx.iter().filter(|&&i| self.files[i].2).count();
-        let size = idx.iter().map(|&i| self.files[i].1).sum();
-        let t = if on == 0 { Ticked::None } else if on == idx.len() { Ticked::All } else { Ticked::Some };
-        (t, idx.len(), size)
-    }
-
-    /// A folder's files all chosen, or none if all were (`""`: the
-    /// whole torrent).
-    pub fn toggle_dir(&mut self, dir: &str) {
-        let all = self.dir_state(dir).0 == Ticked::All;
-        for i in self.under(dir) {
-            self.files[i].2 = !all;
-        }
-    }
-
-    /// Into a folder (or up out of one).
-    pub fn open(&mut self, dir: String) {
-        self.dir = dir;
-        self.cursor = 1;
-        self.scrolled = None;
-    }
-
-    pub fn up(&mut self) {
-        let was = self.dir.clone();
-        self.dir = self.dir.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_string());
-        // Back on the folder come out of.
-        let at = self.listing().iter().position(|n| matches!(n, Node::Dir(p, _) if *p == was));
-        self.cursor = at.map_or(1, |i| i + 1);
-        self.scrolled = None;
-    }
-}
 
 /// What a click on the add window asks.
 pub enum AddEv {
@@ -165,18 +30,7 @@ pub enum AddEv {
 
 impl App {
     fn torrent_settings(&self) -> Settings {
-        let t = &self.cfg.torrent;
-        let env = |k: &str| std::env::var_os(k);
-        Settings {
-            folder: t.folder(),
-            down: t.down,
-            up: t.up,
-            seed: t.seed,
-            // (Tests: their own place, no internet.)
-            data: env("POLKA_TORRENT_DATA").map_or_else(super::data_dir, PathBuf::from),
-            local_only: env("POLKA_TORRENT_LOCAL").is_some(),
-            peers: env("POLKA_TORRENT_PEERS").map(|s| s.to_string_lossy().split(',').filter_map(|a| a.parse().ok()).collect()).unwrap_or_default(),
-        }
+        self.cfg.torrent.settings()
     }
 
     /// The engine, started if need be.
@@ -237,7 +91,7 @@ impl App {
             dests.push(here);
         }
         let peek = self.torrent_engine().peek(src);
-        self.overlay = Some(Overlay::TorrentAdd(Box::new(AddDlg { peek, title, magnet, name: String::new(), files: Vec::new(), bytes: Vec::new(), error: None, cursor: 0, dests, dest: 0, scrolled: None, per_line: 1, dir: String::new() })));
+        self.overlay = Some(Overlay::TorrentAdd(Box::new(AddDlg::new(peek, title, magnet, dests))));
     }
 
     /// Each frame: what the engine found, finished, or failed.
@@ -247,35 +101,13 @@ impl App {
         e.set(set);
         // The look inside a torrent being added.
         if let Some(Overlay::TorrentAdd(d)) = self.overlay.as_mut() {
-            if !d.ready() && d.error.is_none() {
-                // (The client didn't start: nothing will come.)
-                let failed = e.snap.lock().ok().and_then(|s| s.error.clone());
-                match e.peek_state(d.peek) {
-                    _ if failed.is_some() => d.error = failed.map(|f| format!("{}: {f}", tr("The torrent client couldn't start"))),
-                    Some(Peek::Ready { name, files, bytes }) => {
-                        d.name = name;
-                        d.files = files.into_iter().map(|(p, l)| (p, l, true)).collect();
-                        d.bytes = bytes;
-                        e.forget_peek(d.peek);
-                    }
-                    Some(Peek::Failed(err)) => {
-                        d.error = Some(match err.strip_prefix("already:") {
-                            Some(name) => format!("{}: {name}", tr("Already in the list")),
-                            None => err,
-                        });
-                        e.forget_peek(d.peek);
-                    }
-                    _ => self.ctx.request_repaint_after(std::time::Duration::from_millis(200)),
-                }
+            if d.look(e) {
+                self.ctx.request_repaint_after(std::time::Duration::from_millis(200));
             }
         }
         // A move that ended without them (cancelled, failed): on again.
-        if !self.torrent_moving.is_empty() && !self.jobs.iter().any(|j| j.finished_at.lock().unwrap().is_none()) {
-            for (id, paused) in std::mem::take(&mut self.torrent_moving) {
-                if !paused {
-                    e.resume(id);
-                }
-            }
+        if !self.jobs.iter().any(|j| j.finished_at.lock().unwrap().is_none()) {
+            e.moves_over();
         }
         // What isn't here whole yet, and how much of it is: the panes show
         // it on the files.
@@ -304,28 +136,16 @@ impl App {
 
     /// Files about to be moved: the torrents downloading into them pause.
     pub fn torrents_before_move(&mut self, paths: &[PathBuf]) {
-        let Some(e) = self.torrents.as_ref() else { return };
-        for t in e.items() {
-            let root = t.root();
-            if paths.iter().any(|p| root.starts_with(p)) && !self.torrent_moving.contains_key(&t.id) {
-                let paused = matches!(t.state, State::Paused | State::Done);
-                if !paused {
-                    e.pause(t.id);
-                }
-                self.torrent_moving.insert(t.id, paused);
-            }
+        if let Some(e) = self.torrents.as_mut() {
+            e.before_move(paths);
         }
     }
 
     /// Files moved (`from` → `to`): torrents downloading into them go on
     /// from the new place.
     pub fn torrents_moved(&mut self, moved: &[(PathBuf, PathBuf)]) {
-        let Some(e) = self.torrents.as_ref() else { return };
-        for t in e.items() {
-            let root = t.root();
-            let Some(to) = moved.iter().find_map(|(from, to)| root.strip_prefix(from).ok().map(|rest| if rest.as_os_str().is_empty() { to.clone() } else { to.join(rest) })) else { continue };
-            let was_paused = self.torrent_moving.remove(&t.id).unwrap_or(matches!(t.state, State::Paused | State::Done));
-            e.relocate(t.id, t.folder_for(&to), was_paused);
+        if let Some(e) = self.torrents.as_mut() {
+            e.moved(moved);
         }
     }
 
@@ -361,7 +181,7 @@ impl App {
         let mut items: Vec<MenuItem> = Vec::new();
         let title = items_now.get(i).map_or_else(|| tr("Torrents").to_string(), |t| t.name.clone());
         if let Some(t) = items_now.get(i) {
-            let paused = matches!(t.state, State::Paused | State::Done | State::Error(_) | State::Away);
+            let paused = t.stopped();
             items.push(item(if paused { tr("Resume") } else { tr("Pause") }, Cmd::TorrentToggle(i)));
             items.push(item(tr("Show in folder"), Cmd::TorrentReveal(i)));
             items.push(item(tr("Remove from the list"), Cmd::TorrentRemove(i, false)));
@@ -395,11 +215,7 @@ impl App {
             Cmd::TorrentToggle(i) => {
                 self.torrent_cursor = i;
                 let (Some(t), Some(e)) = (items.get(i), self.torrents.as_ref()) else { return };
-                if matches!(t.state, State::Paused | State::Done | State::Error(_) | State::Away) {
-                    e.resume(t.id);
-                } else {
-                    e.pause(t.id);
-                }
+                e.toggle(t);
             }
             Cmd::TorrentReveal(i) => {
                 let Some(t) = items.get(i) else { return };
@@ -529,10 +345,7 @@ impl App {
                     return;
                 }
                 let Some(Overlay::TorrentAdd(d)) = self.overlay.take() else { return };
-                let folder = super::target_folder(d.dest_folder(), &d.name, d.files.len());
-                let only = (!d.files.iter().all(|f| f.2)).then(|| d.files.iter().enumerate().filter(|(_, f)| f.2).map(|(i, _)| i).collect());
-                let bytes = d.bytes;
-                self.torrent_engine().add(bytes, folder, only);
+                d.download(self.torrent_engine());
                 // The page shows it coming.
                 if !self.torrents_shown() {
                     self.open_torrents();
@@ -552,58 +365,5 @@ impl App {
         v.push((Action::Select, tr("Magnet link")));
         v.push((Action::Back, tr("Close")));
         v
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn dlg(files: &[&str]) -> AddDlg {
-        AddDlg {
-            peek: 0,
-            title: String::new(),
-            magnet: false,
-            name: "T".into(),
-            files: files.iter().map(|f| (f.to_string(), 10, true)).collect(),
-            bytes: vec![1],
-            error: None,
-            cursor: 0,
-            dests: vec!["/d".into()],
-            dest: 0,
-            scrolled: None,
-            per_line: 3,
-            dir: String::new(),
-        }
-    }
-
-    #[test]
-    fn folders_list_tick_and_open() {
-        let mut d = dlg(&["a.txt", "CD2/x.mp3", "CD1/y.mp3", "CD1/deep/z.mp3", "b.txt"]);
-        // Folders first (by name), then the files in the torrent's order.
-        assert_eq!(d.listing(), vec![Node::Dir("CD1".into(), "CD1".into()), Node::Dir("CD2".into(), "CD2".into()), Node::File(0), Node::File(4)]);
-        assert_eq!(d.dir_state("CD1"), (Ticked::All, 2, 20));
-        // A folder's tick: all of it out (the deeper one too), then in.
-        d.toggle_dir("CD1");
-        assert_eq!(d.dir_state("CD1").0, Ticked::None);
-        assert_eq!(d.dir_state("CD1/deep").0, Ticked::None);
-        assert_eq!(d.dir_state("").0, Ticked::Some);
-        assert!(d.files[1].2, "another folder's file went");
-        d.toggle(3);
-        assert_eq!(d.dir_state("CD1").0, Ticked::Some);
-        d.toggle_dir("CD1");
-        assert_eq!(d.dir_state("CD1").0, Ticked::All);
-        // Inside: up first, its folder, its file; up again lands on it.
-        d.open("CD1".into());
-        assert_eq!(d.listing(), vec![Node::Up, Node::Dir("CD1/deep".into(), "deep".into()), Node::File(2)]);
-        d.open("CD1/deep".into());
-        assert_eq!(d.listing(), vec![Node::Up, Node::File(3)]);
-        d.up();
-        assert_eq!((d.dir.as_str(), d.cursor), ("CD1", 2));
-        d.up();
-        assert_eq!((d.dir.as_str(), d.cursor), ("", 1));
-        // ("CD" isn't within "CD1".)
-        let d = dlg(&["CD1/a", "CD/b"]);
-        assert_eq!(d.under("CD"), vec![1]);
     }
 }

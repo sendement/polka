@@ -1,6 +1,7 @@
 //! Deutsch.
 
 pub const T: &[(&str, &str)] = &[
+    ("Another Polka has the torrents. They go on here once it's closed.", "Eine andere Polka verwaltet gerade die Torrents. Hier geht es weiter, sobald sie geschlossen ist."),
     ("Folder color", "Ordnerfarbe"),
     ("There's no desktop here to open it in", "Hier gibt es keinen Desktop, um es zu öffnen"),
     ("Its disk isn't connected", "Sein Datenträger ist nicht angeschlossen"),

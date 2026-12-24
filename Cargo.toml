@@ -61,15 +61,15 @@ x11rb = { version = "0.13", features = ["shape"] }
 x11-dl = "2.21"
 # raster-images: SVG icons that wrap a PNG (Windows-look themes) draw.
 resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
-# The torrent client: its engine, and the runtime it runs on.
-librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
 [profile.release]
 lto = "thin"
 strip = true
 
 [dev-dependencies]
+# The other side of a download.
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 polka-core = { path = "crates/core", features = ["testing"] }
 egui_kittest = { version = "0.36", features = ["wgpu", "snapshot", "eframe"] }
 

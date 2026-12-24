@@ -26,6 +26,7 @@ pub mod syntax;
 pub mod table;
 pub mod tags;
 pub mod textdoc;
+pub mod torrents;
 pub mod trashbin;
 pub mod uris;
 pub mod util;

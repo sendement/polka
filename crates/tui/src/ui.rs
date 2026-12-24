@@ -17,7 +17,7 @@ use crate::icons::Icons;
 use crate::pane::Pane;
 use crate::view::What;
 
-const ACCENT: Color = Color::Cyan;
+pub const ACCENT: Color = Color::Cyan;
 const CHOSEN: Color = Color::Yellow;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
@@ -43,6 +43,13 @@ fn draw_all(f: &mut Frame, app: &mut App) {
         let title = format!(" {} ", fit(&v.name, tabs.width.saturating_sub(2) as usize));
         f.render_widget(Paragraph::new(title).style(Style::new().bg(ACCENT).fg(Color::Black)), tabs);
         v.draw(f, &mut app.icons, body);
+        draw_jobs(f, app, jobs_area);
+        draw_status(f, app, status);
+        return draw_overlay(f, app);
+    }
+    if app.torrents.shown {
+        app.areas.tabs.clear();
+        crate::torrents::draw(f, app, tabs, body);
         draw_jobs(f, app, jobs_area);
         draw_status(f, app, status);
         return draw_overlay(f, app);
@@ -92,10 +99,17 @@ fn draw_overlay(f: &mut Frame, app: &mut App) {
             let r = centered(f.area(), w, 3);
             f.render_widget(Clear, r);
             let block = Block::bordered().border_type(BorderType::Rounded).title(a.title.clone()).border_style(Style::new().fg(ACCENT));
-            let text = Line::from(vec![Span::raw(a.text.clone()), Span::styled("▏", Style::new().fg(ACCENT))]);
+            // (Of a long one, its end: that's where one types.)
+            let room = (w as usize).saturating_sub(4);
+            let mut from = 0;
+            while a.text[from..].width() > room {
+                from += a.text[from..].chars().next().map_or(1, char::len_utf8);
+            }
+            let text = Line::from(vec![Span::raw(a.text[from..].to_string()), Span::styled("▏", Style::new().fg(ACCENT))]);
             f.render_widget(Paragraph::new(text).block(block), r);
             app.areas.over = Some(r);
         }
+        Some(Overlay::Torrent(d)) => app.areas.over = Some(crate::torrents::draw_add(f, d)),
         Some(Overlay::Props(p)) => {
             let mut rows = p.rows.clone();
             // (After the name, type and place.)
@@ -130,7 +144,7 @@ fn draw_overlay(f: &mut Frame, app: &mut App) {
     }
 }
 
-fn centered(area: Rect, w: u16, h: u16) -> Rect {
+pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
     let h = h.min(area.height);
     Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h)
@@ -328,7 +342,7 @@ fn kind(e: &polka_core::vfs::Entry) -> (&'static str, Color) {
 }
 
 /// Cut to `w` columns, with … at the end.
-fn fit(s: &str, w: usize) -> String {
+pub fn fit(s: &str, w: usize) -> String {
     if s.width() <= w {
         return s.to_string();
     }
@@ -364,6 +378,14 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
                     What::Image(_) => [("← →", tr("Previous / next")), ("+ −", tr("Zoom")), ("o", tr("Open in another app")), ("Esc", tr("Close"))].to_vec(),
                 };
                 let line = status_line(&v.info(), &keys, area.width as usize);
+                return f.render_widget(Paragraph::new(line), area);
+            }
+            if app.torrents.shown || matches!(app.overlay, Some(Overlay::Torrent(_))) {
+                let keys = match app.overlay {
+                    Some(Overlay::Torrent(_)) => [("Space", tr("Choose")), ("F10", tr("Download")), ("Esc", tr("Close"))].to_vec(),
+                    _ => [("Enter", tr("Pause / resume")), ("m", tr("Magnet link")), ("F9", tr("Actions")), ("Esc", tr("Close"))].to_vec(),
+                };
+                let line = status_line("", &keys, area.width as usize);
                 return f.render_widget(Paragraph::new(line), area);
             }
             let p = app.pane();

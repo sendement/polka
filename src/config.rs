@@ -1,5 +1,6 @@
 //! Persistent settings in ~/.config/polka/config.toml.
 
+pub use polka_core::torrents::TorrentPrefs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -212,36 +213,6 @@ pub const FAN_REACH: (f32, f32, f32) = (0.5, 0.95, 0.05);
 impl Default for FanPrefs {
     fn default() -> Self {
         Self { on: true, stick: 0, size: 1.0, reach: 0.7, anim: true, theme: 0, linger: 0.4, length: 1.0 }
-    }
-}
-
-/// The torrent client.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct TorrentPrefs {
-    /// Torrents and magnet links open in Polka (else in another app).
-    pub enabled: bool,
-    /// Where downloads go (None: the Downloads folder).
-    pub folder: Option<std::path::PathBuf>,
-    /// KiB a second (0: no limit).
-    pub down: u32,
-    pub up: u32,
-    /// Go on sharing what's downloaded.
-    pub seed: bool,
-    /// Torrents left unfinished go on as Polka starts.
-    pub autostart: bool,
-}
-
-impl Default for TorrentPrefs {
-    fn default() -> Self {
-        TorrentPrefs { enabled: true, folder: None, down: 0, up: 0, seed: true, autostart: true }
-    }
-}
-
-impl TorrentPrefs {
-    /// Where downloads go (by default: Downloads/torrents).
-    pub fn folder(&self) -> std::path::PathBuf {
-        self.folder.clone().unwrap_or_else(|| dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| "/".into()).join("Downloads")).join("torrents"))
     }
 }
 

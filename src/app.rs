@@ -869,7 +869,7 @@ pub enum OskPurpose {
     /// The folder downloads go to (settings).
     TorrentFolder,
     /// Where a torrent being added goes (its window comes back).
-    TorrentDest { dlg: Box<crate::torrents::app::AddDlg> },
+    TorrentDest { dlg: Box<crate::torrents::AddDlg> },
     /// The name to save under, for another program.
     PickName,
 }
@@ -1031,7 +1031,7 @@ pub enum Overlay {
     /// The sidebar's places: shown or not, in which order.
     Places(crate::sidebar::PlacesDlg),
     /// A torrent being added: its files, where it goes.
-    TorrentAdd(Box<crate::torrents::app::AddDlg>),
+    TorrentAdd(Box<crate::torrents::AddDlg>),
 }
 
 /// Text viewer settings, shown beside the open file.
@@ -1604,9 +1604,6 @@ pub struct App {
     pub torrents: Option<crate::torrents::Engine>,
     /// The torrents page's cursor.
     pub torrent_cursor: usize,
-    /// Torrents paused while their files are moved (and whether they
-    /// were paused already).
-    pub torrent_moving: std::collections::HashMap<usize, bool>,
     pub msg_tx: Sender<Msg>,
     /// Started for a D-Bus request: its folder takes the first tab.
     pub dbus_fresh: bool,
@@ -1811,7 +1808,6 @@ impl App {
             toast: None,
             torrents: None,
             torrent_cursor: 0,
-            torrent_moving: Default::default(),
             msg_tx,
             dbus_fresh: false,
             msg_rx,

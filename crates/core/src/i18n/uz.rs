@@ -1,6 +1,7 @@
 //! Oʻzbekcha (lotin).
 
 pub const T: &[(&str, &str)] = &[
+    ("Another Polka has the torrents. They go on here once it's closed.", "Torrentlar bilan boshqa Polka band. U yopilgach, shu yerda davom etadi."),
     ("Folder color", "Jildlar rangi"),
     ("There's no desktop here to open it in", "Bu yerda uni ochadigan ish stoli yoʻq"),
     ("Its disk isn't connected", "Uning diski ulanmagan"),

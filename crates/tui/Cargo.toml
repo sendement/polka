@@ -25,5 +25,8 @@ toml = "1"
 libc = "0.2"
 
 [dev-dependencies]
+# The other side of a download.
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 polka-core = { path = "../core", features = ["testing"] }
 zip = { version = "9", default-features = false, features = ["deflate", "bzip2", "zstd", "aes-crypto"] }

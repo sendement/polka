@@ -1376,7 +1376,7 @@ impl App {
             Some(Overlay::Places(_)) => vec![(Action::Up, tr("Move")), (Action::Accept, tr("Show or hide")), (Action::PrevTab, tr("Reorder")), (Action::Back, tr("Close"))],
             Some(Overlay::TorrentAdd(d)) if d.cursor == 0 => vec![(Action::Left, tr("Save to")), (Action::Accept, tr("Other folder…")), (Action::Actions, tr("All / none")), (Action::Menu, tr("Download")), (Action::Back, tr("Cancel"))],
             Some(Overlay::TorrentAdd(d)) => {
-                let folder = matches!(d.listing().get(d.cursor - 1), Some(crate::torrents::app::Node::Dir(..)));
+                let folder = matches!(d.listing().get(d.cursor - 1), Some(crate::torrents::Node::Dir(..)));
                 let mut v = vec![(Action::Up, tr("Move")), (Action::Accept, if folder { tr("Open") } else { tr("Choose") })];
                 if folder {
                     v.push((Action::Select, tr("Choose")));
@@ -1764,7 +1764,7 @@ impl App {
         }
         if self.tabs[tab].torrents {
             let items = self.torrents.as_ref().map(|e| e.items()).unwrap_or_default();
-            let err = self.torrents.as_ref().and_then(|e| e.snap.lock().ok().and_then(|s| s.error.clone()));
+            let err = self.torrents.as_ref().and_then(|e| e.trouble());
             self.torrent_cursor = self.torrent_cursor.min(items.len().saturating_sub(1));
             acts.torrent = crate::torrents::draw::draw(ui, &items, self.torrent_cursor, err.as_deref(), focused, &mut self.icons);
             return true;

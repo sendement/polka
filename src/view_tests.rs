@@ -8173,7 +8173,7 @@ fn torrents_screens() {
     h.state_mut().osk_submit();
     assert!(matches!(&h.state().overlay, Some(Overlay::TorrentAdd(d)) if d.dest_folder() == dir.join("chosen")), "not chosen");
     settle(&mut h);
-    use crate::torrents::app::{Node, Ticked};
+    use crate::torrents::{Node, Ticked};
     let add = |h: &Harness<'static, App>| match &h.state().overlay {
         Some(Overlay::TorrentAdd(d)) => (d.listing(), d.cursor, d.dir.clone(), d.dir_state("extra").0, d.chosen().0),
         _ => panic!("the window went"),

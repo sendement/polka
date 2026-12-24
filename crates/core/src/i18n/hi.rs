@@ -1,6 +1,7 @@
 //! हिन्दी.
 
 pub const T: &[(&str, &str)] = &[
+    ("Another Polka has the torrents. They go on here once it's closed.", "टोरेंट अभी दूसरी Polka के पास हैं। उसके बंद होते ही वे यहाँ जारी रहेंगे।"),
     ("Folder color", "फ़ोल्डर का रंग"),
     ("There's no desktop here to open it in", "इसे खोलने के लिए यहाँ कोई डेस्कटॉप नहीं है"),
     ("Its disk isn't connected", "इसकी डिस्क जुड़ी नहीं है"),
