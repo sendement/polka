@@ -11,6 +11,7 @@ use polka_core::vfs::{self, Location};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
+use crate::icons::{Icons, Mode};
 use crate::pane::Pane;
 
 /// What the app is told.
@@ -38,6 +39,10 @@ pub enum Cmd {
     SelectAll,
     ToggleHidden,
     ToggleDual,
+    /// A list, or tiles with big icons.
+    ToggleTiles,
+    /// Icons of the tiles bigger or smaller.
+    IconSize(i16),
     NewTab,
     CloseTab,
     Refresh,
@@ -81,12 +86,21 @@ pub struct Band {
     pub to: Position,
 }
 
+impl Band {
+    pub fn rect(&self) -> Rect {
+        let (a, b) = (self.from, self.to);
+        Rect::new(a.x.min(b.x), a.y.min(b.y), a.x.abs_diff(b.x) + 1, a.y.abs_diff(b.y) + 1)
+    }
+}
+
 /// Where things were drawn (the mouse finds them there).
 #[derive(Default, Clone)]
 pub struct Areas {
     pub lists: [Rect; 2],
     pub tabs: Vec<(Rect, usize)>,
     pub menu: Option<Rect>,
+    /// The menu or the question, over everything.
+    pub over: Option<Rect>,
 }
 
 pub struct App {
@@ -96,6 +110,10 @@ pub struct App {
     /// The pane in use (0 left, 1 right).
     pub side: usize,
     pub hidden: bool,
+    pub tiles: bool,
+    /// How many rows a tile's icon takes.
+    pub icon_rows: u16,
+    pub icons: Icons,
     /// Copied or cut (true) items.
     pub clip: Option<(Vec<Location>, bool)>,
     pub jobs: Vec<Arc<Job>>,
@@ -121,6 +139,9 @@ impl App {
             dual: false,
             side: 0,
             hidden,
+            tiles: false,
+            icon_rows: 4,
+            icons: Icons::new(Mode::Off, (8, 16), [0; 3], None, None, wake.clone()),
             clip: None,
             jobs: Vec::new(),
             overlay: None,
@@ -155,6 +176,7 @@ impl App {
             Ev::Term(Event::Key(k)) if k.kind != KeyEventKind::Release => self.key(k),
             Ev::Term(Event::Mouse(m)) => self.mouse(m),
             Ev::Pad(Input::Press(a) | Input::StickPress(a)) => self.action(a),
+            Ev::Term(Event::Resize(..)) => self.icons.resized(crate::probe::cell()),
             Ev::Tick => self.tick(),
             _ => {}
         }
@@ -242,6 +264,9 @@ impl App {
             (KeyCode::Char('q'), _) => Cmd::Quit,
             (KeyCode::F(2), _) => Cmd::Rename,
             (KeyCode::F(3), _) => Cmd::ToggleDual,
+            (KeyCode::F(4) | KeyCode::Char('v'), false) => Cmd::ToggleTiles,
+            (KeyCode::Char('+' | '='), _) => Cmd::IconSize(1),
+            (KeyCode::Char('-'), _) => Cmd::IconSize(-1),
             (KeyCode::F(5), _) => return self.copy_to_other(false),
             (KeyCode::F(6), _) => return self.copy_to_other(true),
             (KeyCode::F(7), _) => Cmd::NewFolder,
@@ -282,8 +307,8 @@ impl App {
         }
         let hidden = self.hidden;
         match a {
-            Action::Up => self.pane_mut().move_cursor(-1),
-            Action::Down => self.pane_mut().move_cursor(1),
+            Action::Up => self.pane_mut().move_row(-1),
+            Action::Down => self.pane_mut().move_row(1),
             Action::Home => self.pane_mut().cursor = 0,
             Action::End => {
                 let p = self.pane_mut();
@@ -302,6 +327,17 @@ impl App {
                 let p = self.pane_mut();
                 p.toggle(&name);
                 p.move_cursor(1);
+            }
+            // Tiles: along the row, over its edge into the other pane.
+            Action::Left | Action::Right if self.pane().cols > 1 => {
+                let p = self.pane();
+                let (col, last) = (p.cursor % p.cols, p.cursor + 1 >= p.entries.len());
+                let out = if a == Action::Left { col == 0 && self.side == 1 } else { (col + 1 == p.cols || last) && self.side == 0 };
+                if self.dual && out {
+                    self.side = 1 - self.side;
+                } else {
+                    self.pane_mut().move_cursor(if a == Action::Left { -1 } else { 1 });
+                }
             }
             // Two panes: ← → go between them; one: up a level and in.
             Action::Left if self.dual && self.side == 1 => self.side = 0,
@@ -327,7 +363,8 @@ impl App {
 
     fn page(&mut self, d: isize) {
         let rows = self.pane().rows.max(2) as isize - 1;
-        self.pane_mut().move_cursor(d * rows);
+        let cols = self.pane().cols as isize;
+        self.pane_mut().move_cursor(d * rows * cols);
     }
 
     fn switch_side(&mut self) {
@@ -373,7 +410,7 @@ impl App {
                 }
                 let Some(side) = side else { return };
                 self.side = side;
-                let row = self.row_at(side, at.y);
+                let row = self.entry_at(side, at);
                 let ctrl = m.modifiers.contains(KeyModifiers::CONTROL);
                 match row {
                     Some(i) => {
@@ -411,7 +448,7 @@ impl App {
             MouseEventKind::Down(MouseButton::Right) => {
                 if let Some(side) = side {
                     self.side = side;
-                    if let Some(i) = self.row_at(side, at.y) {
+                    if let Some(i) = self.entry_at(side, at) {
                         let p = self.pane_mut();
                         if !p.selected.contains(&p.entries[i].name) {
                             p.selected.clear();
@@ -430,33 +467,30 @@ impl App {
     fn scroll(&mut self, side: Option<usize>, d: isize) {
         if let Some(s) = side {
             let p = &mut self.tabs[self.tab].panes[s];
-            p.move_cursor(d);
+            if p.cols > 1 { p.move_row(d.signum()) } else { p.move_cursor(d) }
         }
     }
 
-    /// The entry on screen row `y` of a pane.
-    fn row_at(&self, side: usize, y: u16) -> Option<usize> {
+    /// The entry at a place on the screen.
+    fn entry_at(&self, side: usize, at: Position) -> Option<usize> {
         let r = self.areas.lists[side];
-        if y < r.y || y >= r.bottom() {
-            return None;
-        }
         let p = &self.tabs[self.tab].panes[side];
-        let i = p.top + (y - r.y) as usize;
-        (i < p.entries.len()).then_some(i)
+        (p.top..p.entries.len()).map_while(|i| Some((i, p.spot(i, r)?))).find(|(_, s)| s.contains(at)).map(|(i, _)| i)
     }
 
-    /// The rows the frame spans are chosen (only those, once it's bigger
-    /// than a click).
+    /// What the frame touches is chosen (only that, once it's bigger than
+    /// a click).
     fn band_select(&mut self, b: Band) {
         if b.from == b.to {
             return;
         }
-        let (y0, y1) = (b.from.y.min(b.to.y), b.from.y.max(b.to.y));
-        let rows: Vec<usize> = (y0..=y1).filter_map(|y| self.row_at(b.side, y)).collect();
+        let r = self.areas.lists[b.side];
         let p = &mut self.tabs[self.tab].panes[b.side];
-        p.selected = rows.iter().map(|&i| p.entries[i].name.clone()).collect();
-        if let Some(&last) = rows.last() {
-            p.cursor = if b.to.y >= b.from.y { last } else { rows[0] };
+        let frame = b.rect();
+        let hit: Vec<usize> = (p.top..p.entries.len()).map_while(|i| Some((i, p.spot(i, r)?))).filter(|(_, s)| s.intersects(frame)).map(|(i, _)| i).collect();
+        p.selected = hit.iter().map(|&i| p.entries[i].name.clone()).collect();
+        if let (Some(&first), Some(&last)) = (hit.first(), hit.last()) {
+            p.cursor = if b.to.y >= b.from.y { last } else { first };
         }
     }
 
@@ -496,6 +530,7 @@ impl App {
             (tr("New tab").into(), Cmd::NewTab),
             (tr("Close tab").into(), Cmd::CloseTab),
             (checked(tr("Dual pane"), self.dual), Cmd::ToggleDual),
+            (checked(tr("Tiles"), self.tiles), Cmd::ToggleTiles),
             (checked(tr("Show hidden files"), self.hidden), Cmd::ToggleHidden),
             (tr("Refresh").into(), Cmd::Refresh),
             (tr("Quit").into(), Cmd::Quit),
@@ -595,6 +630,11 @@ impl App {
                 if !self.dual {
                     self.side = 0;
                 }
+            }
+            Cmd::ToggleTiles => self.tiles = !self.tiles,
+            Cmd::IconSize(d) => {
+                self.tiles = true;
+                self.icon_rows = self.icon_rows.saturating_add_signed(d).clamp(2, 10);
             }
             Cmd::NewTab => {
                 let loc = self.pane().loc.clone();

@@ -5,6 +5,7 @@ pub mod archive_rw;
 pub mod convert;
 pub mod drives;
 pub mod i18n;
+pub mod icontheme;
 pub mod input;
 pub mod installers;
 pub mod launch;

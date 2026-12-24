@@ -11,7 +11,9 @@ use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use crate::app::{App, Ev, Overlay};
-use crate::ui;
+use crate::art::{self, MCell, Pic};
+use crate::icons::{Icons, Mode};
+use crate::{probe, ui, vt};
 
 struct H {
     app: App,
@@ -339,4 +341,243 @@ fn a_long_path_keeps_its_end_in_the_title() {
     h.draw();
     let top = h.screen().lines().nth(1).unwrap().to_string();
     assert!(top.contains("the-end") && top.contains('…'), "{top}");
+}
+
+// ---------------------------------------------------------------- icons
+
+/// A picture: a colour (or nothing) for each place.
+fn pic(w: usize, h: usize, f: impl Fn(usize, usize) -> [u8; 4]) -> Pic {
+    Pic { w, h, px: (0..w * h).map(|i| f(i % w, i / w)).collect() }
+}
+
+const RED: [u8; 4] = [200, 30, 30, 255];
+const BLUE: [u8; 4] = [30, 60, 200, 255];
+const NONE: [u8; 4] = [0; 4];
+
+#[test]
+fn a_mosaic_finds_the_block_and_its_colours() {
+    let one = |f: &dyn Fn(usize, usize) -> [u8; 4]| art::mosaic(&pic(8, 16, f))[0][0];
+    let (red, blue) = (Some([200, 30, 30]), Some([30, 60, 200]));
+    assert_eq!(one(&|_, _| NONE), MCell { ch: ' ', fg: None, bg: None });
+    assert_eq!(one(&|_, _| RED), MCell { ch: '█', fg: red, bg: None });
+    assert_eq!(one(&|_, y| if y < 8 { RED } else { BLUE }), MCell { ch: '▀', fg: red, bg: blue });
+    assert_eq!(one(&|x, _| if x < 3 { RED } else { NONE }), MCell { ch: '▍', fg: red, bg: None });
+    assert_eq!(one(&|x, y| if x >= 4 && y < 8 { RED } else { NONE }), MCell { ch: '▝', fg: red, bg: None });
+    // Nothing above, something below: the ground can't be filled there.
+    assert_eq!(one(&|_, y| if y < 12 { NONE } else { BLUE }), MCell { ch: '▂', fg: blue, bg: None });
+    assert_eq!((art::to_256([255, 0, 0]), art::to_256([128, 128, 128]), art::to_256([0, 0, 0])), (196, 244, 16));
+}
+
+#[test]
+fn pictures_as_sixel_and_kitty() {
+    let p = pic(5, 7, |x, y| if y == 6 { NONE } else if x == 0 { BLUE } else { RED });
+    let s = String::from_utf8(art::sixel(&p, [0; 3])).unwrap();
+    // Blue sorts first; its first column is full, red has the other four.
+    assert!(s.starts_with("\x1bP0;1;0q\"1;1;5;7#0;2;12;24;78#1;2;78;12;12"), "{s:?}");
+    assert!(s.contains("#0~!4?$#1?!4~$-") && s.ends_with("\x1b\\"), "{s:?}");
+    // Many colours are brought down to what Sixel can have.
+    let many = String::from_utf8(art::sixel(&pic(64, 64, |x, y| [x as u8 * 4, y as u8 * 4, (x * y) as u8, 255]), [0; 3])).unwrap();
+    assert!(many.matches(";2;").count() <= 255);
+
+    let k = String::from_utf8(art::kitty_send(&pic(64, 64, |_, _| RED), 7, 8, 4)).unwrap();
+    let parts: Vec<&str> = k.split_terminator("\x1b\\").collect();
+    assert!(parts.len() > 1 && parts[0].starts_with("\x1b_Ga=T,U=1,q=2,f=32,i=7,s=64,v=64,c=8,r=4,m=1;"));
+    assert!(parts.last().unwrap().starts_with("\x1b_Gq=2,m=0;"));
+    assert_eq!(art::kitty_cell(1, 0), "\u{10EEEE}\u{30D}\u{305}");
+}
+
+#[test]
+fn terminals_say_what_they_can() {
+    let mode = |s: &str, c: &str, tmux| probe::read(s, c, tmux).mode;
+    let kitty = "\x1b_Gi=31;OK\x1b\\\x1bP>|kitty(0.45.0)\x1b\\\x1b[6;20;9t\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b[?62;52;c";
+    let t = probe::read(kitty, "truecolor", false);
+    assert_eq!((t.mode, t.cell, t.back), (Mode::Kitty, (9, 20), [0x1e, 0x1e, 0x2e]));
+    assert_eq!(mode("\x1bP>|foot(1.25.0)\x1b\\\x1b[?62;4;22;28;29c", "truecolor", false), Mode::Sixel);
+    // Konsole answers to kitty's question, but has no placeholders.
+    assert_eq!(mode("\x1b_Gi=31;OK\x1b\\\x1bP>|Konsole 26.04\x1b\\\x1b[?62;1;4c", "truecolor", false), Mode::Sixel);
+    assert_eq!(mode("\x1b[?6c", "truecolor", false), Mode::Mosaic { truecolor: true });
+    assert_eq!(mode("", "", false), Mode::Mosaic { truecolor: false });
+    assert_eq!(mode(kitty, "truecolor", true), Mode::Mosaic { truecolor: true }, "tmux keeps pictures to itself");
+}
+
+/// A made-up console font: each character a shape of its own.
+fn font(chars: &[char]) -> vt::Font {
+    let glyphs = (0..chars.len()).map(|i| if chars[i] == ' ' { vec![0; 16] } else { (0..16).map(|b| if b < 4 { (chars[i] as u32 >> (b * 4)) as u8 | 0x80 } else { 0x18 }).collect() }).collect();
+    vt::Font { w: 8, h: 16, glyphs, map: chars.iter().enumerate().map(|(i, c)| (*c as u16, i as u16)).collect() }
+}
+
+#[test]
+fn the_console_font_keeps_text_and_makes_room() {
+    // Latin and frames in the current one, Cyrillic only in another.
+    let now = font(&(' '..='~').chain("─│┌┐└┘█".chars()).chain('\u{100}'..'\u{1C0}').collect::<Vec<_>>());
+    let cyr = font(&('А'..='я').chain("Ёё".chars()).collect::<Vec<_>>());
+    let t = vt::text_font(&now, &[cyr.clone()]);
+    assert!(t.glyphs.len() <= vt::TEXT);
+    for c in "Az~┌Жяё✓…▏".chars() {
+        assert!(t.glyph(c).is_some(), "{c}");
+    }
+    assert_eq!(t.glyph('Ж'), cyr.glyph('Ж'));
+    // The kernel's font has ± for ё; its own letter is better, and А may
+    // look like A.
+    let mut kernel = font(&['±', 'A']);
+    kernel.map.push(('ё' as u16, 0));
+    let mut other = font(&['ё', 'a']);
+    other.map.push(('а' as u16, 1));
+    let k = vt::text_font(&kernel, &[other.clone()]);
+    assert_eq!((k.glyph('ё'), k.glyph('а'), k.glyph('±')), (other.glyph('ё'), other.glyph('a'), kernel.glyph('±')));
+    assert_eq!(t.glyph('╭'), now.glyph('┌'), "the square corner for the round one");
+    assert_eq!(t.map.iter().find(|m| m.0 == 32), Some(&(32, 32)), "the screen is cleared with 32");
+
+    let mut s = vt::Slots::new(&t);
+    let shape = |n: usize| vec![(n & 255) as u8, (n >> 8) as u8 + 1];
+    let (a, b, blank) = (shape(1), shape(2), vec![0, 0]);
+    let c = s.place(&[&a, &b, &a, &blank]).unwrap();
+    assert_eq!(c, [0xF000 + vt::TEXT as u32, 0xF001 + vt::TEXT as u32, 0xF000 + vt::TEXT as u32, 32].map(|u| char::from_u32(u).unwrap()));
+    let many: Vec<Vec<u8>> = (10..10 + 512).map(shape).collect();
+    assert!(s.place(&many.iter().collect::<Vec<_>>()).is_none(), "no more than the console has");
+    assert_eq!(s.glyphs.len(), vt::TEXT + 2, "nothing half placed");
+    s.clear();
+    assert!(s.place(&many[..512 - vt::TEXT].iter().collect::<Vec<_>>()).is_some());
+}
+
+#[test]
+fn console_fonts_are_read() {
+    // PSF2, two characters: "A" (and a sequence), "Ж".
+    let mut d = vec![0x72, 0xb5, 0x4a, 0x86];
+    for v in [0u32, 32, 1, 2, 4, 4, 8] {
+        d.extend(v.to_le_bytes());
+    }
+    d.extend([1, 2, 3, 4, 5, 6, 7, 8]);
+    d.extend(b"A\xFEA\xCC\x81\xFF");
+    d.extend("Ж".as_bytes());
+    d.push(0xFF);
+    let f = vt::Font::parse(&d).unwrap();
+    assert_eq!((f.w, f.h, f.map.len()), (8, 4, 2));
+    assert_eq!(f.glyph('Ж'), Some(&vec![5, 6, 7, 8]));
+    // PSF1: 256 of 8×2.
+    let mut d = vec![0x36, 0x04, 2, 2];
+    d.extend((0..512).map(|i| i as u8));
+    d.extend([0x41, 0, 0xFF, 0xFF, 0x16, 0x04, 0xFF, 0xFF]);
+    assert_eq!(vt::Font::parse(&d).unwrap().glyph('Ж'), Some(&vec![2, 3]));
+    assert!(vt::Font::parse(&d[..100]).is_none() && vt::Font::parse(b"").is_none());
+}
+
+#[test]
+fn console_tiles_take_two_colours_of_the_palette() {
+    let folder = pic(48, 48, |x, y| if y < 10 && x > 24 { NONE } else if y < 20 { [60, 110, 220, 255] } else { [90, 150, 250, 255] });
+    let pal = art::palette_for(&[(folder.clone(), 1.0)]);
+    let near = |c: [u8; 3], to: [u8; 3]| c.iter().zip(to).all(|(a, b)| a.abs_diff(b) < 12);
+    assert!(pal[..8].iter().any(|c| near(*c, [90, 150, 250])) && pal[..8].iter().any(|c| near(*c, [60, 110, 220])), "{pal:?}");
+    assert_eq!((pal[0], pal[15]), ([0; 3], [255; 3]));
+    let t = art::tiles(&folder, 8, 16, &pal);
+    assert_eq!((t.len(), t[0].len()), (3, 6));
+    assert!(t.iter().flatten().all(|t| t.bg < 8 && t.fg < 16 && t.bits.len() == 16));
+    // Upper right: 10 rows of black, then the darker blue.
+    let c = &t[0][5];
+    assert_eq!(c.bits.iter().filter(|b| **b == 0xFF).count(), 6);
+    assert_eq!(c.bg, 0);
+}
+
+impl H {
+    /// Icons drawn this way: a blue folder, a red file.
+    fn icons(&mut self, mode: Mode) {
+        let svg = |name: &str, fill: &str| {
+            let p = std::env::temp_dir().join(format!("polka-tui-{}-{name}.svg", std::process::id()));
+            // (Written once and moved into place: tests run side by side.)
+            let part = p.with_extension(format!("{:?}", std::thread::current().id()));
+            std::fs::write(&part, format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect x="4" y="12" width="56" height="44" fill="{fill}"/></svg>"#)).unwrap();
+            std::fs::rename(&part, &p).unwrap();
+            p
+        };
+        let (folder, file) = (svg("folder", "#4080e0"), svg("file", "#d03030"));
+        let mut i = Icons::new(mode, (8, 16), [0; 3], Some("no-such-theme".into()), None, Arc::new(|| {}));
+        i.put(&["folder", "inode-directory"], &folder);
+        i.put(&["text-plain", "text-x-generic", "text-x-generic", "unknown"], &file);
+        if mode == Mode::Console {
+            i.use_console(None, &font(&(' '..='~').chain("─│┌┐└┘█".chars()).collect::<Vec<_>>()));
+        }
+        self.app.icons = i;
+        self.draw();
+    }
+}
+
+#[test]
+fn tiles_by_keys_and_mouse() {
+    let mut h = H::new("tiles", &["d1/", "d2/", "a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt", "a very long name of a file, longer than two lines.txt"]);
+    h.icons(Mode::Mosaic { truecolor: true });
+    h.press(KeyCode::Char('v'));
+    let (cols, s) = (h.app.pane().cols, h.screen());
+    assert_eq!(cols, 98 / 14, "{s}");
+    assert!(s.contains('█') && s.contains("d1") && s.contains("….txt"), "{s}");
+    // Along the row, and down a column.
+    h.press(KeyCode::Right);
+    assert_eq!(h.app.pane().cursor, 1);
+    h.press(KeyCode::Down);
+    assert_eq!(h.app.pane().cursor, 1 + cols);
+    h.press(KeyCode::Down);
+    assert_eq!(h.app.pane().cursor, 1 + cols, "the last row");
+    h.press(KeyCode::Up);
+    assert_eq!(h.app.pane().cursor, 1);
+    // From above a gap: the last one.
+    for _ in 0..3 {
+        h.press(KeyCode::Right);
+    }
+    h.press(KeyCode::Down);
+    assert_eq!(h.app.pane().cursor, 9);
+    let r = h.app.areas.lists[0];
+    let at = |i: usize| h.app.pane().spot(i, r).unwrap();
+    let (first, third) = (at(1), at(2 + cols));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), first.x + 2, first.y + 1);
+    assert_eq!(h.app.pane().cursor, 1);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), third.x + 2, third.y + 1);
+    assert_eq!(h.app.pane().selected.len(), 4, "a frame of two by two: {:?}", h.app.pane().selected);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), third.x + 2, third.y + 1);
+    // Bigger icons, fewer in a row.
+    h.press(KeyCode::Char('+'));
+    h.press(KeyCode::Char('+'));
+    assert!(h.app.icon_rows == 6 && h.app.pane().cols < cols);
+}
+
+#[test]
+fn pictures_in_rows_and_under_a_menu() {
+    let mut h = H::new("pics", &["d/", "a.txt", "b.txt"]);
+    h.icons(Mode::Kitty);
+    let out = String::from_utf8(h.app.icons.before()).unwrap();
+    assert_eq!(out.matches("a=T").count(), 2, "each picture goes once");
+    assert!(h.screen().contains("\u{10EEEE}\u{305}\u{30D}"));
+    h.press(KeyCode::Down);
+    assert!(h.app.icons.before().is_empty());
+
+    h.icons(Mode::Sixel);
+    assert!(h.app.icons.moved());
+    assert_eq!(String::from_utf8(h.app.icons.after()).unwrap().matches("\x1bP0;1;0q").count(), 3);
+    h.press(KeyCode::Down);
+    assert!(!h.app.icons.moved(), "the cursor alone moves no picture");
+    h.press(KeyCode::Char('v'));
+    assert!(h.app.icons.moved());
+    h.app.icons.after();
+    h.pad(Action::Actions);
+    let over = h.app.areas.over.unwrap();
+    assert!(over.width > 0);
+    h.app.icons.resized(None);
+    assert!(h.app.icons.moved(), "all of it again in another size");
+}
+
+#[test]
+fn the_console_shows_icons_of_its_own_font() {
+    let mut h = H::new("vt", &["d/", "a.txt"]);
+    h.icons(Mode::Console);
+    let own = |s: &str| s.chars().filter(|c| (0xF000..0xF200).contains(&(*c as u32))).count();
+    assert!(own(&h.screen()) >= 2, "{}", h.screen());
+    h.press(KeyCode::Char('v'));
+    assert!(own(&h.screen()) > 10, "{}", h.screen());
+    let b = h.term.backend().buffer();
+    assert!(b.content.iter().all(|c| !c.modifier.contains(ratatui::style::Modifier::BOLD)), "bold is another colour there");
+    // The font fills up: what's on the screen gets its place again.
+    let t = h.app.icons.tty.as_mut().unwrap();
+    let junk: Vec<Vec<u8>> = (1..=512 - t.slots.glyphs.len()).map(|n| { let mut v = vec![0xA5; 16]; v[0] = n as u8; v[1] = (n >> 8) as u8; v }).collect();
+    t.slots.place(&junk.iter().collect::<Vec<_>>()).unwrap();
+    h.press(KeyCode::Char('+'));
+    assert!(own(&h.screen()) > 10, "{}", h.screen());
+    assert!(h.app.icons.tty.as_ref().unwrap().slots.glyphs.len() < 512);
 }

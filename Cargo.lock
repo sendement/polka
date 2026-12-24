@@ -5379,9 +5379,12 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "freedesktop-desktop-entry",
+ "freedesktop-icons",
  "gilrs",
  "image",
  "libc",
+ "mime_guess",
+ "pelite",
  "rust_xlsxwriter",
  "serde",
  "serde_json",
@@ -5397,10 +5400,16 @@ dependencies = [
 name = "polka-tui"
 version = "0.71.0"
 dependencies = [
+ "base64 0.22.1",
  "crossbeam-channel",
  "dirs 7.0.0",
+ "flate2",
+ "image",
+ "libc",
  "polka-core",
  "ratatui",
+ "resvg",
+ "toml",
  "unicode-width",
  "zip",
 ]

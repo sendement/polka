@@ -9,15 +9,28 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Gauge, Paragraph};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, Overlay};
+use crate::icons::Icons;
 use crate::pane::Pane;
 
 const ACCENT: Color = Color::Cyan;
 const CHOSEN: Color = Color::Yellow;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    app.icons.begin();
+    draw_all(f, app);
+    if app.icons.end(f.buffer_mut(), app.areas.over) {
+        // Room made in the console's font for what is on the screen now.
+        f.buffer_mut().reset();
+        app.icons.begin();
+        draw_all(f, app);
+        app.icons.end(f.buffer_mut(), app.areas.over);
+    }
+}
+
+fn draw_all(f: &mut Frame, app: &mut App) {
     let jobs = app.jobs.len().min(3) as u16;
     let [tabs, body, jobs_area, status] = Layout::vertical([Constraint::Length(1), Constraint::Min(3), Constraint::Length(jobs), Constraint::Length(1)]).areas(f.area());
     draw_tabs(f, app, tabs);
@@ -25,14 +38,15 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.areas.lists = [Rect::default(); 2];
     for (side, area) in panes.into_iter().enumerate() {
         let focused = side == app.side;
-        let band = app.band.filter(|b| b.side == side);
-        let tab = app.tab;
-        let inner = draw_pane(f, &mut app.tabs[tab].panes[side], area, focused, band.map(|b| (b.from, b.to)));
+        let band = app.band.filter(|b| b.side == side && b.from != b.to).map(|b| b.rect());
+        let look = Look { focused, band, tiles: app.tiles.then_some(app.icon_rows) };
+        let inner = draw_pane(f, &mut app.tabs[app.tab].panes[side], &mut app.icons, area, look);
         app.areas.lists[side] = inner;
     }
     draw_jobs(f, app, jobs_area);
     draw_status(f, app, status);
     app.areas.menu = None;
+    app.areas.over = None;
     match &app.overlay {
         Some(Overlay::Menu(m)) => {
             let w = m.items.iter().map(|i| i.0.width()).chain([m.title.width()]).max().unwrap_or(10) as u16 + 6;
@@ -50,6 +64,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
                 .collect();
             f.render_widget(Paragraph::new(lines).block(block), r);
             app.areas.menu = Some(r);
+            app.areas.over = Some(r);
         }
         Some(Overlay::Ask(a)) => {
             let w = (a.title.width().max(a.text.width()) as u16 + 8).clamp(30, f.area().width.saturating_sub(4).max(30));
@@ -58,6 +73,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             let block = Block::bordered().border_type(BorderType::Rounded).title(a.title.clone()).border_style(Style::new().fg(ACCENT));
             let text = Line::from(vec![Span::raw(a.text.clone()), Span::styled("▏", Style::new().fg(ACCENT))]);
             f.render_widget(Paragraph::new(text).block(block), r);
+            app.areas.over = Some(r);
         }
         None => {}
     }
@@ -85,9 +101,16 @@ fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// The pane in its frame; the list's area (one row per entry).
-fn draw_pane(f: &mut Frame, p: &mut Pane, area: Rect, focused: bool, band: Option<(ratatui::layout::Position, ratatui::layout::Position)>) -> Rect {
-    let border = if focused { Style::new().fg(ACCENT) } else { Style::new().fg(Color::DarkGray) };
+struct Look {
+    focused: bool,
+    band: Option<Rect>,
+    /// Rows of a tile's icon; None: a list.
+    tiles: Option<u16>,
+}
+
+/// The pane in its frame; the area its entries are in.
+fn draw_pane(f: &mut Frame, p: &mut Pane, icons: &mut Icons, area: Rect, look: Look) -> Rect {
+    let border = if look.focused { Style::new().fg(ACCENT) } else { Style::new().fg(Color::DarkGray) };
     let mut title = p.loc.display();
     let room = area.width.saturating_sub(4) as usize;
     if title.width() > room {
@@ -114,39 +137,118 @@ fn draw_pane(f: &mut Frame, p: &mut Pane, area: Rect, focused: bool, band: Optio
         f.render_widget(Paragraph::new(tr("Empty folder")).style(Style::new().fg(Color::DarkGray)), inner);
         return inner;
     }
-    p.scroll(inner.height as usize);
-    let size_w = 10usize;
-    let name_w = (inner.width as usize).saturating_sub(size_w + 4);
-    let mut lines = Vec::new();
-    for (row, e) in p.entries.iter().enumerate().skip(p.top).take(inner.height as usize) {
-        let chosen = p.selected.contains(&e.name);
-        let (glyph, color) = kind(e);
-        let mut name = e.name.clone();
-        if e.is_dir {
-            name.push('/');
+    match look.tiles {
+        // (The icon, two lines of the name, a gap.)
+        Some(rows) if inner.height >= rows + 2 => {
+            let w = (icons.cols(rows) + 4).max(14).min(inner.width);
+            let h = rows + 3;
+            // The last row may do without its gap.
+            p.scroll((inner.height as usize + 1) / h as usize, (inner.width / w) as usize, (w, h));
+            for i in p.top..p.entries.len() {
+                let Some(r) = p.spot(i, inner) else { break };
+                draw_tile(f, p, icons, i, r, rows, look.focused);
+            }
         }
-        let name = fit(&name, name_w);
-        let size = if e.is_dir { String::new() } else { human_size(e.size) };
-        let mut style = Style::new().fg(color);
-        if chosen {
-            style = style.fg(CHOSEN).add_modifier(Modifier::BOLD);
+        _ => {
+            p.scroll(inner.height as usize, 1, (1, 1));
+            for i in p.top..p.entries.len() {
+                let Some(r) = p.spot(i, inner) else { break };
+                draw_line(f, p, icons, i, r, look.focused);
+            }
         }
-        if row == p.cursor {
-            style = if focused { Style::new().bg(if chosen { CHOSEN } else { ACCENT }).fg(Color::Black) } else { style.add_modifier(Modifier::REVERSED) };
-        }
-        let mark = if chosen { "✓" } else { " " };
-        let text = format!("{mark}{glyph} {name:<name_w$} {size:>size_w$}");
-        lines.push(Line::from(text).style(style));
     }
-    f.render_widget(Paragraph::new(lines), inner);
-    // The frame being pulled, drawn in characters over the rows.
-    if let Some((a, b)) = band
-        && a != b
-    {
-        let r = Rect::new(a.x.min(b.x), a.y.min(b.y), a.x.abs_diff(b.x) + 1, a.y.abs_diff(b.y) + 1).intersection(inner);
-        f.render_widget(Block::bordered().border_type(BorderType::Plain).border_style(Style::new().fg(CHOSEN)), r);
+    // The frame being pulled, drawn in characters over the rest.
+    if let Some(b) = look.band {
+        f.render_widget(Block::bordered().border_type(BorderType::Plain).border_style(Style::new().fg(CHOSEN)), b.intersection(inner));
     }
     inner
+}
+
+/// How an entry's name looks: chosen, under the cursor.
+fn name_style(p: &Pane, i: usize, focused: bool) -> Style {
+    let chosen = p.selected.contains(&p.entries[i].name);
+    let style = if chosen { Style::new().fg(CHOSEN).add_modifier(Modifier::BOLD) } else { Style::new() };
+    match (i == p.cursor, focused) {
+        (true, true) => Style::new().bg(if chosen { CHOSEN } else { ACCENT }).fg(Color::Black),
+        (true, false) => style.add_modifier(Modifier::REVERSED),
+        _ => style,
+    }
+}
+
+fn draw_line(f: &mut Frame, p: &Pane, icons: &mut Icons, i: usize, r: Rect, focused: bool) {
+    let e = &p.entries[i];
+    let chosen = p.selected.contains(&e.name);
+    let (glyph, color) = kind(e);
+    // The icon has its place to itself: the cursor's bar starts after it.
+    let iw = if icons.in_rows() { icons.cols(1) } else { 0 };
+    let icon = Rect::new(r.x + 1, r.y, iw, 1).intersection(r);
+    let drawn = iw > 0 && icons.draw(f.buffer_mut(), icon, e, p.loc.entry_path(&e.name).as_deref());
+    let left = if drawn { iw + 1 } else { 0 };
+    let r = Rect::new(r.x + left.min(r.width), r.y, r.width.saturating_sub(left), 1);
+    let size_w = 10usize;
+    let name_w = (r.width as usize).saturating_sub(size_w + 4);
+    let mut name = e.name.clone();
+    if e.is_dir {
+        name.push('/');
+    }
+    let name = fit(&name, name_w);
+    let size = if e.is_dir { String::new() } else { human_size(e.size) };
+    let mut style = name_style(p, i, focused);
+    if style.fg.is_none() {
+        style = style.fg(color);
+    }
+    let mark = if chosen { "✓" } else { " " };
+    let pad = " ".repeat(name_w.saturating_sub(name.width()));
+    let glyph = if drawn { "" } else { glyph };
+    f.render_widget(Paragraph::new(Line::from(format!("{mark}{glyph} {name}{pad} {size:>size_w$}"))).style(style), r);
+}
+
+fn draw_tile(f: &mut Frame, p: &Pane, icons: &mut Icons, i: usize, r: Rect, rows: u16, focused: bool) {
+    let e = &p.entries[i];
+    let cols = icons.cols(rows).min(r.width);
+    let icon = Rect::new(r.x + (r.width - cols) / 2, r.y, cols, rows).intersection(r);
+    if !icons.draw(f.buffer_mut(), icon, e, p.loc.entry_path(&e.name).as_deref()) {
+        let (glyph, color) = kind(e);
+        let mid = Rect::new(r.x, r.y + rows / 2, r.width, 1).intersection(r);
+        f.render_widget(Paragraph::new(glyph).centered().style(Style::new().fg(color)), mid);
+    }
+    let style = name_style(p, i, focused);
+    let w = r.width.saturating_sub(2) as usize;
+    let mark = if p.selected.contains(&e.name) { "✓ " } else { "" };
+    for (n, part) in two_lines(&format!("{mark}{}", e.name), w).into_iter().enumerate() {
+        let len = part.width() as u16;
+        let at = Rect::new(r.x + r.width.saturating_sub(len) / 2, r.y + rows + n as u16, len, 1).intersection(r);
+        f.render_widget(Paragraph::new(part).style(style), at);
+    }
+}
+
+/// A name over two lines, broken at a space or a mark if one is near the
+/// end; what's left is cut, its extension kept.
+fn two_lines(s: &str, w: usize) -> Vec<String> {
+    if s.width() <= w || w < 4 {
+        return vec![fit(s, w)];
+    }
+    let mut len = 0;
+    let mut at = 0;
+    for (i, c) in s.char_indices() {
+        len += c.width().unwrap_or(0);
+        if len > w {
+            break;
+        }
+        at = i + c.len_utf8();
+    }
+    if let Some(b) = s[..at].rfind([' ', '-', '_', '.']).filter(|b| s[..*b].width() * 3 > w) {
+        // (A dot goes with what follows it.)
+        at = if s[b..].starts_with('.') { b } else { b + 1 };
+    }
+    let (a, rest) = (s[..at].trim_end(), s[at..].trim_start());
+    let second = if rest.width() <= w {
+        rest.to_string()
+    } else {
+        let ext = rest.rfind('.').map(|d| &rest[d..]).filter(|x| x.width() <= w / 2).unwrap_or("");
+        format!("{}{ext}", fit(rest, w - ext.width()))
+    };
+    vec![a.to_string(), second]
 }
 
 /// A mark for the kind of entry and its colour (until icons come).
@@ -181,7 +283,7 @@ fn fit(s: &str, w: usize) -> String {
     }
     let mut out = String::new();
     for c in s.chars() {
-        if out.width() + unicode_width::UnicodeWidthChar::width(c).unwrap_or(0) + 1 > w {
+        if out.width() + c.width().unwrap_or(0) + 1 > w {
             break;
         }
         out.push(c);

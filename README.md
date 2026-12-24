@@ -160,11 +160,22 @@ shell runs on the host (`flatpak-spawn` and `script`), with resizes, Ctrl+C and 
 rename, new folder, trash and delete with progress, chosen with Space, Ctrl+A or a frame pulled
 with the mouse. Keys as in other two-pane file managers (F2 rename, F5 copy and F6 move into the
 other pane, F7 new folder, F8 trash, Shift+Del delete, F3 one or two panes, Tab the other pane,
-Ctrl+T / Ctrl+W tabs, `.` hidden files, q quit); the gamepad works as in the window. Icons drawn
-in characters (and pictures in terminals that show them) are coming.
+Ctrl+T / Ctrl+W tabs, `.` hidden files, q quit); the gamepad works as in the window.
+
+`v` (or F4) switches between a list and tiles with big icons, `+` and `-` change their size. The
+icons are your icon theme's, with the theme and folder colour chosen in the window, shown the best
+way the terminal can:
+
+- **pictures** in kitty and Ghostty, and in terminals with Sixel (foot, Konsole, WezTerm, xterm…);
+- **a mosaic** of block characters in the others, and inside tmux;
+- **in the Linux console (TTY)** the icons are cut into characters of the console's own font, which
+  is made up as you go and put back on leaving, with its colours. Letters it lacks (Cyrillic) come
+  from the system's other console fonts (the `kbd` package).
+
+`--icons=mosaic`, `--icons=pictures` or `--icons=off` choose by hand.
 
 ```sh
-polka-tui [DIR | ARCHIVE]
+polka-tui [--icons=MODE] [DIR | ARCHIVE]
 ```
 
 ## Steam

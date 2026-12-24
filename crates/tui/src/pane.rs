@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use polka_core::util::natural_cmp;
 use polka_core::vfs::{self, Entry, Location};
+use ratatui::layout::Rect;
 
 pub struct Pane {
     pub loc: Location,
@@ -15,15 +16,19 @@ pub struct Pane {
     /// Chosen by name.
     pub selected: BTreeSet<String>,
     pub error: Option<String>,
-    /// Rows the list had room for when last drawn (paging, the mouse).
+    /// Rows (of tiles or lines) there was room for when last drawn.
     pub rows: usize,
+    /// Tiles in a row, 1 in a list.
+    pub cols: usize,
+    /// A tile's size in characters.
+    pub tile: (u16, u16),
     /// The folder's time when listed (a local one is listed again when it changes).
     stamp: Option<std::time::SystemTime>,
 }
 
 impl Pane {
     pub fn new(loc: Location, hidden: bool) -> Self {
-        let mut p = Pane { loc, entries: Vec::new(), cursor: 0, top: 0, selected: BTreeSet::new(), error: None, rows: 20, stamp: None };
+        let mut p = Pane { loc, entries: Vec::new(), cursor: 0, top: 0, selected: BTreeSet::new(), error: None, rows: 20, cols: 1, tile: (1, 1), stamp: None };
         p.load(hidden);
         p
     }
@@ -98,15 +103,44 @@ impl Pane {
         self.cursor = (self.cursor as isize + d).clamp(0, n - 1) as usize;
     }
 
-    /// Keep the cursor row in view (`rows` tall).
-    pub fn scroll(&mut self, rows: usize) {
-        self.rows = rows.max(1);
-        if self.cursor < self.top {
-            self.top = self.cursor;
-        } else if self.cursor >= self.top + self.rows {
-            self.top = self.cursor + 1 - self.rows;
+    /// A row up or down; in the last, shorter row of tiles the last one.
+    pub fn move_row(&mut self, d: isize) {
+        let cols = self.cols as isize;
+        let to = self.cursor as isize + d * cols;
+        let last = self.entries.len() as isize - 1;
+        if to < 0 || (to > last && self.cursor as isize / cols == last / cols) {
+            // Lines stop at the ends, tiles stay in their column.
+            if self.cols == 1 {
+                self.move_cursor(d);
+            }
+            return;
         }
-        self.top = self.top.min(self.entries.len().saturating_sub(self.rows));
+        self.cursor = to.clamp(0, last.max(0)) as usize;
+    }
+
+    /// Keep the cursor in view: `rows` of `cols` each fit. `top` always
+    /// starts a row.
+    pub fn scroll(&mut self, rows: usize, cols: usize, tile: (u16, u16)) {
+        (self.rows, self.cols, self.tile) = (rows.max(1), cols.max(1), tile);
+        let (at, all) = (self.cursor / self.cols, self.entries.len().div_ceil(self.cols));
+        let mut top = self.top / self.cols;
+        if at < top {
+            top = at;
+        } else if at >= top + self.rows {
+            top = at + 1 - self.rows;
+        }
+        self.top = top.min(all.saturating_sub(self.rows)) * self.cols;
+    }
+
+    /// Where an entry's tile (or line) is in the list's area, if shown.
+    pub fn spot(&self, i: usize, r: Rect) -> Option<Rect> {
+        let n = i.checked_sub(self.top)?;
+        let (row, col) = ((n / self.cols) as u16, (n % self.cols) as u16);
+        if row as usize >= self.rows || i >= self.entries.len() {
+            return None;
+        }
+        let (w, h) = if self.cols == 1 && self.tile.1 == 1 { (r.width, 1) } else { self.tile };
+        Some(Rect::new(r.x + col * w, r.y + row * h, w, h).intersection(r))
     }
 
     pub fn toggle(&mut self, name: &str) {
