@@ -41,6 +41,7 @@ impl H {
             }
         }
         let mut app = App::new(Location::Local(dir.clone()), Arc::new(|| {}));
+        app.window.language = Some("en".into());
         // The other pane starts in a folder of the test's own too.
         app.tabs[0].panes[1].go(Location::Local(dir.clone()), None, false);
         let mut h = H { app, term: Terminal::new(TestBackend::new(100, 20)).unwrap(), dir };
@@ -547,6 +548,45 @@ fn other_files_go_to_other_programs() {
     h.app.desktop = true;
     h.press(KeyCode::Enter);
     assert!(h.app.viewer.is_none() && polka_core::launch::LAUNCHED.with(|l| l.borrow()[0].contains("song.mp3")));
+}
+
+// ---------------------------------------------------------------- settings
+
+#[test]
+fn settings_are_chosen_and_kept() {
+    use crate::app::{Cmd, Overlay, Pref};
+    let mut h = H::new("settings", &["d/"]);
+    h.icons(Mode::Console);
+    h.app.icons.before();
+    h.app.window.folder_color = Some("green".into());
+    h.app.run(Cmd::Settings(0));
+    h.draw();
+    let s = h.screen();
+    assert!(s.contains("Language: Default") && s.contains("Folder color: Default"), "{s}");
+    h.pad(Action::Accept);
+    assert!(h.screen().contains("✓ Default") && h.screen().contains("Русский"), "{}", h.screen());
+    // Back goes to the settings, then out.
+    h.pad(Action::Back);
+    assert!(h.screen().contains("Language: Default"));
+    h.app.run(Cmd::Set(Pref::IconTheme, Some("other-theme".into())));
+    h.app.run(Cmd::Set(Pref::FolderColor, Some("red".into())));
+    h.draw();
+    assert!(h.screen().contains("Icon theme: other-theme") && h.screen().contains("Folder color: red"), "{}", h.screen());
+    assert_eq!(h.app.icons.theme(), "other-theme");
+    h.pad(Action::Back);
+    assert!(h.app.overlay.is_none());
+    let v = crate::View::of(&h.app);
+    assert_eq!(crate::View::parse(&v.text()), v);
+    assert_eq!(v.prefs.language, None, "left to the window");
+    assert_eq!(crate::View::parse("").icon_rows, 4);
+    // A list longer than the screen follows the cursor.
+    let items = (0..60).map(|i| (format!("item {i:02}"), Cmd::Refresh)).collect();
+    h.app.overlay = Some(Overlay::Menu(crate::app::Menu { title: "Long".into(), items, cursor: 0, top: 0, back: None }));
+    h.draw();
+    h.pad(Action::End);
+    assert!(h.screen().contains("item 59") && !h.screen().contains("item 00"), "{}", h.screen());
+    h.pad(Action::Home);
+    assert!(h.screen().contains("item 00"));
 }
 
 // ---------------------------------------------------------------- icons

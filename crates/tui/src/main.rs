@@ -24,7 +24,7 @@ use polka_core::vfs::Location;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::execute;
 
-use app::{App, Ev};
+use app::{App, Ev, Prefs};
 use icons::{Icons, Mode};
 
 fn start_place(arg: Option<PathBuf>) -> Location {
@@ -48,12 +48,13 @@ fn window_settings() -> toml::Table {
 
 /// How things are shown, kept from one run to the next in tui.toml (the
 /// window has its own).
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct View {
     tiles: bool,
     icon_rows: u16,
     dual: bool,
     hidden: bool,
+    prefs: Prefs,
 }
 
 impl View {
@@ -62,18 +63,36 @@ impl View {
     }
 
     fn load() -> View {
-        let t: toml::Table = View::file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.parse().ok()).unwrap_or_default();
+        View::parse(&View::file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default())
+    }
+
+    fn parse(text: &str) -> View {
+        let t: toml::Table = text.parse().unwrap_or_default();
         let on = |k: &str| t.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
         let rows = t.get("icon_rows").and_then(|v| v.as_integer()).unwrap_or(4).clamp(2, 10) as u16;
-        View { tiles: on("tiles"), icon_rows: rows, dual: on("dual"), hidden: on("hidden") }
+        View { tiles: on("tiles"), icon_rows: rows, dual: on("dual"), hidden: on("hidden"), prefs: prefs(&t) }
+    }
+
+    fn text(&self) -> String {
+        let mut t = toml::Table::new();
+        t.insert("tiles".into(), self.tiles.into());
+        t.insert("icon_rows".into(), (self.icon_rows as i64).into());
+        t.insert("dual".into(), self.dual.into());
+        t.insert("hidden".into(), self.hidden.into());
+        for (k, v) in [("language", &self.prefs.language), ("icon_theme", &self.prefs.icon_theme), ("folder_color", &self.prefs.folder_color)] {
+            if let Some(v) = v {
+                t.insert(k.into(), v.clone().into());
+            }
+        }
+        t.to_string()
     }
 
     fn of(app: &App) -> View {
-        View { tiles: app.tiles, icon_rows: app.icon_rows, dual: app.dual, hidden: app.hidden }
+        View { tiles: app.tiles, icon_rows: app.icon_rows, dual: app.dual, hidden: app.hidden, prefs: app.prefs.clone() }
     }
 
     fn give(&self, app: &mut App) {
-        (app.tiles, app.icon_rows, app.dual) = (self.tiles, self.icon_rows, self.dual);
+        (app.tiles, app.icon_rows, app.dual, app.prefs) = (self.tiles, self.icon_rows, self.dual, self.prefs.clone());
         if self.hidden {
             app.run(app::Cmd::ToggleHidden);
         }
@@ -82,11 +101,15 @@ impl View {
     fn save(&self) {
         let Some(f) = View::file() else { return };
         let _ = f.parent().map(std::fs::create_dir_all);
-        let text = format!("tiles = {}\nicon_rows = {}\ndual = {}\nhidden = {}\n", self.tiles, self.icon_rows, self.dual, self.hidden);
-        if let Err(e) = std::fs::write(f, text) {
+        if let Err(e) = std::fs::write(f, self.text()) {
             polka_core::log::line(format!("tui.toml: {e}"));
         }
     }
+}
+
+fn prefs(t: &toml::Table) -> Prefs {
+    let text = |k: &str| t.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    Prefs { language: text("language"), icon_theme: text("icon_theme"), folder_color: text("folder_color") }
 }
 
 const HELP: &str = "polka-tui [--icons=MODE] [FOLDER | ARCHIVE]
@@ -115,9 +138,6 @@ fn main() -> std::io::Result<()> {
         eprintln!("{HELP}");
         std::process::exit(2);
     }
-    let set = window_settings();
-    let text = |k: &str| set.get(k).and_then(|v| v.as_str()).map(str::to_string);
-    polka_core::i18n::set(text("language").as_deref());
     let (tx, rx) = unbounded::<Ev>();
     let (wake_tx, wake_rx) = unbounded::<()>();
     // Told to stop (or the terminal is gone): leave as by `q`, the
@@ -129,6 +149,7 @@ fn main() -> std::io::Result<()> {
     let mut app = App::new(start_place(place), wake.clone());
     let kept = View::load();
     kept.give(&mut app);
+    app.window = prefs(&window_settings());
 
     app.desktop = ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
     let mut term = ratatui::try_init()?;
@@ -143,15 +164,12 @@ fn main() -> std::io::Result<()> {
         (_, m) => m,
     };
     let start = if console.is_some() && mode == Mode::Off { Mode::Console } else { mode };
-    app.icons = Icons::new(start, t.cell, t.back, text("icon_theme"), text("folder_color"), wake.clone());
+    app.icons = Icons::new(start, t.cell, t.back, app.prefs.icon_theme.clone().or(app.window.icon_theme.clone()), app.prefs.folder_color.clone().or(app.window.folder_color.clone()), wake.clone());
     if let Some(c) = console.filter(|_| start == Mode::Console) {
         let old = c.old.clone();
         app.icons.use_console(Some(c), &old);
-        // No letters for the language: better English than question marks.
-        if app.icons.missing(polka_core::i18n::tr("New folder")) {
-            polka_core::i18n::set(Some("en"));
-        }
     }
+    app.use_prefs();
     // From here on what's typed goes to the thread (the questions above
     // read their answers themselves).
     spawn_terminal_reader(tx.clone());

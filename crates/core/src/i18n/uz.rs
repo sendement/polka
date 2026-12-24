@@ -1,6 +1,7 @@
 //! Oʻzbekcha (lotin).
 
 pub const T: &[(&str, &str)] = &[
+    ("Folder color", "Jildlar rangi"),
     ("There's no desktop here to open it in", "Bu yerda uni ochadigan ish stoli yoʻq"),
     ("Its disk isn't connected", "Uning diski ulanmagan"),
     ("Stopped: its disk isn't connected", "To'xtatildi: uning diski ulanmagan"),

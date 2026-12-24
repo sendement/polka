@@ -1,6 +1,7 @@
 //! Polski.
 
 pub const T: &[(&str, &str)] = &[
+    ("Folder color", "Kolor folderów"),
     ("There's no desktop here to open it in", "Nie ma tu pulpitu, na którym można to otworzyć"),
     ("Its disk isn't connected", "Jego dysk nie jest podłączony"),
     ("Stopped: its disk isn't connected", "Zatrzymano: jego dysk nie jest podłączony"),

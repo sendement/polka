@@ -1,6 +1,7 @@
 //! 中文 (简体).
 
 pub const T: &[(&str, &str)] = &[
+    ("Folder color", "文件夹颜色"),
     ("There's no desktop here to open it in", "这里没有可用来打开它的桌面"),
     ("Its disk isn't connected", "它的磁盘未连接"),
     ("Stopped: its disk isn't connected", "已停止：它的磁盘未连接"),

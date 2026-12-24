@@ -64,16 +64,20 @@ fn draw_all(f: &mut Frame, app: &mut App) {
 fn draw_overlay(f: &mut Frame, app: &mut App) {
     app.areas.menu = None;
     app.areas.over = None;
-    match &app.overlay {
+    match &mut app.overlay {
         Some(Overlay::Menu(m)) => {
             let w = m.items.iter().map(|i| i.0.width()).chain([m.title.width()]).max().unwrap_or(10) as u16 + 6;
             let r = centered(f.area(), w, m.items.len() as u16 + 2);
+            let rows = r.height.saturating_sub(2).max(1) as usize;
+            m.top = m.top.clamp((m.cursor + 1).saturating_sub(rows), m.cursor);
             f.render_widget(Clear, r);
             let block = Block::bordered().border_type(BorderType::Rounded).title(Line::from(m.title.clone()).style(Style::new().add_modifier(Modifier::BOLD))).border_style(Style::new().fg(ACCENT));
             let lines: Vec<Line> = m
                 .items
                 .iter()
                 .enumerate()
+                .skip(m.top)
+                .take(rows)
                 .map(|(i, (label, _))| {
                     let s = if i == m.cursor { Style::new().bg(ACCENT).fg(Color::Black) } else { Style::new() };
                     Line::from(format!(" {label:<width$} ", width = (w as usize).saturating_sub(4))).style(s)

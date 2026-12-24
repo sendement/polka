@@ -1,6 +1,7 @@
 //! हिन्दी.
 
 pub const T: &[(&str, &str)] = &[
+    ("Folder color", "फ़ोल्डर का रंग"),
     ("There's no desktop here to open it in", "इसे खोलने के लिए यहाँ कोई डेस्कटॉप नहीं है"),
     ("Its disk isn't connected", "इसकी डिस्क जुड़ी नहीं है"),
     ("Stopped: its disk isn't connected", "रुका हुआ: इसकी डिस्क जुड़ी नहीं है"),

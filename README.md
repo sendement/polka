@@ -172,6 +172,9 @@ way the terminal can:
   is made up as you go and put back on leaving, with its colours. Letters it lacks (Cyrillic) come
   from the system's other console fonts (the `kbd` package).
 
+F10 → Settings chooses the language, the icon theme and the colour of folders for the terminal; left at
+"Default" they are the window's.
+
 `--icons=mosaic`, `--icons=pictures` or `--icons=off` choose by hand.
 
 Enter shows text and pictures right there; other files open in the desktop's program for them (`o`

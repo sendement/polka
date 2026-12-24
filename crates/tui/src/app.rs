@@ -32,6 +32,9 @@ pub enum Cmd {
     ViewText,
     Properties,
     Find,
+    Settings(usize),
+    Choose(Pref),
+    Set(Pref, Option<String>),
     Copy,
     Cut,
     Paste,
@@ -61,6 +64,35 @@ pub struct Menu {
     pub title: String,
     pub items: Vec<(String, Cmd)>,
     pub cursor: usize,
+    /// The first item seen, when they don't all fit.
+    pub top: usize,
+    /// Where Back goes (else the menu closes).
+    pub back: Option<Cmd>,
+}
+
+/// What can be chosen here; None: as in the window's settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Prefs {
+    pub language: Option<String>,
+    pub icon_theme: Option<String>,
+    pub folder_color: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pref {
+    Language,
+    IconTheme,
+    FolderColor,
+}
+
+impl Prefs {
+    pub fn get(&mut self, p: Pref) -> &mut Option<String> {
+        match p {
+            Pref::Language => &mut self.language,
+            Pref::IconTheme => &mut self.icon_theme,
+            Pref::FolderColor => &mut self.folder_color,
+        }
+    }
 }
 
 /// A line of text asked for.
@@ -139,6 +171,9 @@ pub struct App {
     /// Said lately: (text, an error).
     pub msg: Option<(String, bool, Instant)>,
     pub quit: bool,
+    pub prefs: Prefs,
+    /// The window's.
+    pub window: Prefs,
     /// Other programs' windows can be shown.
     pub desktop: bool,
     pub band: Option<Band>,
@@ -168,6 +203,8 @@ impl App {
             viewer: None,
             msg: None,
             quit: false,
+            prefs: Prefs::default(),
+            window: Prefs::default(),
             desktop: true,
             band: None,
             areas: Areas::default(),
@@ -323,7 +360,13 @@ impl App {
                         self.run(c);
                     }
                 }
-                Action::Back | Action::Actions | Action::Menu => self.overlay = None,
+                Action::Home => m.cursor = 0,
+                Action::End => m.cursor = m.items.len().saturating_sub(1),
+                Action::Back => match m.back.take() {
+                    Some(c) => self.run(c),
+                    None => self.overlay = None,
+                },
+                Action::Actions | Action::Menu => self.overlay = None,
                 _ => {}
             }
             return;
@@ -465,8 +508,8 @@ impl App {
                     return;
                 };
                 // (Inside its frame: one row per item.)
-                let row = at.y.saturating_sub(r.y + 1) as usize;
-                if row < menu.items.len() {
+                let row = at.y.saturating_sub(r.y + 1) as usize + menu.top;
+                if at.y > r.y && at.y + 1 < r.bottom() && row < menu.items.len() {
                     menu.cursor = row;
                     self.action(Action::Accept);
                 }
@@ -618,7 +661,7 @@ impl App {
             [] => p.loc.title(),
             many => format!("{} · {}", p.loc.title(), many.len()),
         };
-        self.overlay = Some(Overlay::Menu(Menu { title, items, cursor: 0 }));
+        self.overlay = Some(Overlay::Menu(Menu { title, items, cursor: 0, top: 0, back: None }));
     }
 
     fn app_menu(&mut self) {
@@ -629,9 +672,46 @@ impl App {
             (checked(tr("Tiles"), self.tiles), Cmd::ToggleTiles),
             (checked(tr("Show hidden files"), self.hidden), Cmd::ToggleHidden),
             (tr("Refresh").into(), Cmd::Refresh),
+            (tr("Settings").into(), Cmd::Settings(0)),
             (tr("Quit").into(), Cmd::Quit),
         ];
-        self.overlay = Some(Overlay::Menu(Menu { title: "Polka".into(), items, cursor: 0 }));
+        self.overlay = Some(Overlay::Menu(Menu { title: "Polka".into(), items, cursor: 0, top: 0, back: None }));
+    }
+
+    fn settings(&mut self, cursor: usize) {
+        let value = |v: &Option<String>| v.clone().unwrap_or_else(|| tr("Default").into());
+        let lang = self.prefs.language.as_ref().and_then(|c| polka_core::i18n::LANGUAGES.iter().find(|l| l.0 == c)).map(|l| l.1.to_string());
+        let theme = self.prefs.icon_theme.as_ref().map(|id| polka_core::icontheme::installed_themes().into_iter().find(|t| t.id == *id).map_or(id.clone(), |t| t.name));
+        let items = vec![
+            (format!("{}: {}", tr("Language"), value(&lang)), Cmd::Choose(Pref::Language)),
+            (format!("{}: {}", tr("Icon theme"), value(&theme)), Cmd::Choose(Pref::IconTheme)),
+            (format!("{}: {}", tr("Folder color"), value(&self.prefs.folder_color)), Cmd::Choose(Pref::FolderColor)),
+        ];
+        self.overlay = Some(Overlay::Menu(Menu { title: tr("Settings").into(), items, cursor, top: 0, back: None }));
+    }
+
+    /// The values of one setting; the first leaves it to the window.
+    fn choose(&mut self, p: Pref) {
+        let (title, all): (_, Vec<(String, String)>) = match p {
+            Pref::Language => (tr("Language"), polka_core::i18n::LANGUAGES.iter().map(|l| (l.0.into(), l.1.into())).collect()),
+            Pref::IconTheme => (tr("Icon theme"), polka_core::icontheme::installed_themes().into_iter().map(|t| (t.id, t.name)).collect()),
+            Pref::FolderColor => (tr("Folder color"), polka_core::icontheme::place_icons_in(self.icons.theme()).into_iter().filter_map(|g| g.color).map(|c| (c.clone(), c)).collect()),
+        };
+        let now = self.prefs.get(p).clone();
+        let cursor = all.iter().position(|v| Some(&v.0) == now.as_ref()).map_or(0, |i| i + 1);
+        let items = std::iter::once((None, tr("Default").to_string())).chain(all.into_iter().map(|(id, name)| (Some(id), name))).map(|(id, name)| (checked(&name, id == now), Cmd::Set(p, id))).collect();
+        self.overlay = Some(Overlay::Menu(Menu { title: title.into(), items, cursor, top: 0, back: Some(Cmd::Settings(p as usize)) }));
+    }
+
+    /// The settings as they are now, put to use.
+    pub fn use_prefs(&mut self) {
+        let of = |mine: &Option<String>, window: &Option<String>| mine.clone().or_else(|| window.clone());
+        polka_core::i18n::set(of(&self.prefs.language, &self.window.language).as_deref());
+        // No letters for the language: better English than question marks.
+        if self.icons.missing(tr("New folder")) {
+            polka_core::i18n::set(Some("en"));
+        }
+        self.icons.set_look(of(&self.prefs.icon_theme, &self.window.icon_theme), of(&self.prefs.folder_color, &self.window.folder_color));
     }
 
     // ------------------------------------------------------------ commands
@@ -649,6 +729,13 @@ impl App {
                 if let Some(p) = self.current_file() {
                     self.view(view::Kind::Text, &p);
                 }
+            }
+            Cmd::Settings(at) => self.settings(at),
+            Cmd::Choose(p) => self.choose(p),
+            Cmd::Set(p, v) => {
+                *self.prefs.get(p) = v;
+                self.use_prefs();
+                self.settings(p as usize);
             }
             Cmd::Properties => self.properties(),
             Cmd::Find => {
@@ -681,7 +768,7 @@ impl App {
                     (tr("Keep both").into(), Cmd::PasteAs(Conflict::Rename)),
                     (tr("Cancel").into(), Cmd::Cancel),
                 ];
-                self.overlay = Some(Overlay::Menu(Menu { title, items, cursor: 0 }));
+                self.overlay = Some(Overlay::Menu(Menu { title, items, cursor: 0, top: 0, back: None }));
             }
             Cmd::PasteAs(policy) => {
                 let Some((sources, cut)) = self.clip.clone() else { return };
@@ -718,7 +805,7 @@ impl App {
                 }
                 let title = format!("{} ({n})?", tr("Delete permanently"));
                 let items = vec![(tr("Delete").into(), Cmd::DeleteNow), (tr("Cancel").into(), Cmd::Cancel)];
-                self.overlay = Some(Overlay::Menu(Menu { title, items, cursor: 1 }));
+                self.overlay = Some(Overlay::Menu(Menu { title, items, cursor: 1, top: 0, back: None }));
             }
             Cmd::DeleteNow => {
                 let paths = self.pane().target_paths();

@@ -1,6 +1,7 @@
 //! Қазақша.
 
 pub const T: &[(&str, &str)] = &[
+    ("Folder color", "Қалта түсі"),
     ("There's no desktop here to open it in", "Мұнда оны ашатын жұмыс үстелі жоқ"),
     ("Its disk isn't connected", "Оның дискісі қосылмаған"),
     ("Stopped: its disk isn't connected", "Тоқтатылды: оның дискісі қосылмаған"),

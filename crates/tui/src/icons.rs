@@ -88,15 +88,13 @@ const KEEP: usize = 600;
 
 impl Icons {
     pub fn new(mode: Mode, cell: (u16, u16), back: [u8; 3], wanted: Option<String>, color: Option<String>, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let dark = back.iter().map(|c| *c as u32).sum::<u32>() < 384;
-        let theme = if mode == Mode::Off { String::new() } else { theme::variant(&wanted.or_else(theme::detect_theme).unwrap_or_else(|| "hicolor".into()), dark) };
-        Icons {
+        let mut icons = Icons {
             mode,
             cell: (cell.0.max(1), cell.1.max(1)),
             back,
-            theme,
+            theme: String::new(),
             color,
-            text: if dark { [220; 3] } else { [40; 3] },
+            text: if dark(back) { [220; 3] } else { [40; 3] },
             names: HashMap::new(),
             own: Default::default(),
             wake,
@@ -112,7 +110,9 @@ impl Icons {
             big: None,
             big_now: false,
             recoloured: false,
-        }
+        };
+        icons.theme = icons.themed(wanted);
+        icons
     }
 
     /// The Linux console: its font read, its colours picked from the theme.
@@ -120,10 +120,49 @@ impl Icons {
         let text = vt::text_font(old, &vt::system_fonts(old.w, old.h));
         self.cell = (old.w as u16, old.h as u16);
         self.mode = Mode::Console;
+        let palette = self.palette();
+        self.tty = Some(Tty { console, slots: vt::Slots::new(&text), text, palette, want: palette, set: None });
+    }
+
+    /// The console's colours for this theme.
+    fn palette(&mut self) -> Palette {
         let common = [("folder", 6.0), ("text-x-generic", 1.0), ("image-x-generic", 1.0), ("audio-x-generic", 1.0), ("video-x-generic", 1.0), ("package-x-generic", 1.0), ("application-pdf", 1.0), ("text-html", 1.0), ("application-x-executable", 1.0)];
         let pics: Vec<(Pic, f32)> = common.iter().filter_map(|(n, w)| Some((Pic::load(&self.find(&[n])?, 48, 48, 1.0)?, *w))).collect();
-        let palette = art::palette_for(&pics);
-        self.tty = Some(Tty { console, slots: vt::Slots::new(&text), text, palette, want: palette, set: None });
+        art::palette_for(&pics)
+    }
+
+    /// The theme's own name (None in the settings: the desktop's).
+    pub fn theme(&self) -> &str {
+        &self.theme
+    }
+
+    /// Another icon theme or colour of folders.
+    pub fn set_look(&mut self, wanted: Option<String>, color: Option<String>) {
+        let theme = self.themed(wanted);
+        if (&theme, &color) == (&self.theme, &self.color) {
+            return;
+        }
+        (self.theme, self.color) = (theme, color);
+        self.names.clear();
+        self.mosaics.clear();
+        self.tiles.clear();
+        self.sixels.clear();
+        let gone = self.forget();
+        self.out.extend(gone);
+        self.shown = None;
+        if self.tty.is_some() {
+            let palette = self.palette();
+            let t = self.tty.as_mut().unwrap();
+            (t.palette, t.want) = (palette, palette);
+            t.slots.clear();
+        }
+    }
+
+    fn themed(&self, wanted: Option<String>) -> String {
+        if self.mode == Mode::Off {
+            return String::new();
+        }
+        theme::variant(&wanted.or_else(theme::detect_theme).unwrap_or_else(|| "hicolor".into()), dark(self.back))
     }
 
     /// Small icons in rows of a list make sense (a mosaic of 2×1
@@ -455,6 +494,10 @@ impl Icons {
     fn forget(&mut self) -> Vec<u8> {
         self.sent.drain().filter_map(|(_, id)| id).flat_map(|id| format!("\x1b_Ga=d,d=I,i={id},q=2\x1b\\").into_bytes()).collect()
     }
+}
+
+fn dark(back: [u8; 3]) -> bool {
+    back.iter().map(|c| *c as u32).sum::<u32>() < 384
 }
 
 fn kitty_cells(buf: &mut Buffer, r: Rect, id: u32) {
