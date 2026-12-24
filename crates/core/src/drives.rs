@@ -122,7 +122,7 @@ pub fn list() -> Vec<Drive> {
     if let Some(f) = std::env::var_os("POLKA_LSBLK") {
         return parse(&std::fs::read_to_string(f).unwrap_or_default());
     }
-    if cfg!(test) {
+    if cfg!(any(test, feature = "testing")) {
         return Vec::new();
     }
     // UDisks2 knows the host's real mounts (a Flatpak sandbox has its own);
@@ -150,16 +150,16 @@ pub enum Op {
 
 /// What tests asked udisks to do (nothing really runs; ops run on their
 /// own thread, hence not a thread-local).
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub static RAN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn run(args: &[&str]) -> Result<String, String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     {
         RAN.lock().unwrap().push(args.join(" "));
         Ok(String::new())
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "testing")))]
     {
         let out = std::process::Command::new(args[0]).args(&args[1..]).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
         if out.status.success() {

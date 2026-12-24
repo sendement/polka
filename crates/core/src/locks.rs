@@ -9,7 +9,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 struct State {
     known: HashMap<PathBuf, (i64, bool)>,
     queued: VecDeque<(PathBuf, i64)>,
-    wake: Option<egui::Context>,
+    wake: Option<Box<dyn Fn() + Send>>,
 }
 
 fn state() -> &'static (Mutex<State>, Condvar) {
@@ -40,14 +40,15 @@ fn worker() {
         let mut st = m.lock().unwrap();
         st.known.insert(path, (mtime, locked));
         if let Some(c) = &st.wake {
-            c.request_repaint();
+            c();
         }
     }
 }
 
 /// Repaint `ctx` when answers come in.
-pub fn set_waker(ctx: egui::Context) {
-    state().0.lock().unwrap().wake = Some(ctx);
+/// Called when a lock comes or goes (the window repaints).
+pub fn set_waker(wake: impl Fn() + Send + 'static) {
+    state().0.lock().unwrap().wake = Some(Box::new(wake));
 }
 
 /// Is this archive password-protected? None until known (it gets queued).

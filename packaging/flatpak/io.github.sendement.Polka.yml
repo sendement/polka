@@ -57,7 +57,7 @@ modules:
         CARGO_HOME: /run/build/polka/cargo
         CARGO_NET_OFFLINE: 'true'
     build-commands:
-      - cargo --offline build --release --locked
+      - cargo --offline build --release --locked -p polka
       - install -Dm755 target/release/polka /app/bin/polka
       - install -Dm644 packaging/flatpak/io.github.sendement.Polka.desktop /app/share/applications/io.github.sendement.Polka.desktop
       - install -Dm644 packaging/polka.svg /app/share/icons/hicolor/scalable/apps/io.github.sendement.Polka.svg

@@ -24,7 +24,7 @@ static DB: Mutex<Option<Db>> = Mutex::new(None);
 
 fn db_path() -> Option<PathBuf> {
     // Tests never touch the real list.
-    if cfg!(test) {
+    if cfg!(any(test, feature = "testing")) {
         return Some(std::env::temp_dir().join(format!("polka-test-tags-{}.json", std::process::id())));
     }
     Some(dirs::data_dir()?.join("polka/tags.json"))
@@ -127,13 +127,11 @@ pub fn known() -> Vec<String> {
     with_db(|db| db.known.iter().cloned().collect())
 }
 
-/// A tag's colour: the same for the same name, everywhere.
-pub fn color(tag: &str, dark: bool) -> egui::Color32 {
+/// A tag's hue (0..1): the same for the same name, everywhere. One of
+/// twelve far enough apart to tell, picked by the name.
+pub fn hue(tag: &str) -> f32 {
     let h = tag.to_lowercase().bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-    // Twelve hues far enough apart to tell, picked by the name.
-    let hue = (h.wrapping_mul(2654435761) >> 16) % 12;
-    let (s, v) = if dark { (0.6, 0.9) } else { (0.75, 0.7) };
-    egui::ecolor::HsvaGamma { h: hue as f32 / 12.0, s, v, a: 1.0 }.into()
+    ((h.wrapping_mul(2654435761) >> 16) % 12) as f32 / 12.0
 }
 
 /// A search query's #tags and the rest (the name to look for).

@@ -79,7 +79,7 @@ pub fn repack_beside(path: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| head(p, 4).is_ok_and(|h| h == b"ArC\x01"))
         .collect();
-    v.sort_by(|a, b| crate::app::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
+    v.sort_by(|a, b| crate::util::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
     v
 }
 

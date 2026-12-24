@@ -95,20 +95,20 @@ fn is_native_executable(path: &Path) -> bool {
 }
 
 /// Tests never start other programs: they'd show up on the desktop.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 fn spawn(cmd: Command) -> Result<(), String> {
     let line = format!("{:?}", cmd);
     LAUNCHED.with(|l| l.borrow_mut().push(line));
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 thread_local! {
     /// What tests asked to launch.
     pub static LAUNCHED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "testing")))]
 fn spawn(cmd: Command) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     // Programs and launchers run on the host, not in a Flatpak sandbox

@@ -148,7 +148,7 @@ static FOUND: Mutex<Option<HashMap<(Tool, Option<&'static str>), bool>>> = Mutex
 
 /// Whether the system has the tool (for this kind: GVfs needs its backend).
 pub fn available(tool: Tool, kind: Kind) -> bool {
-    if cfg!(test) {
+    if cfg!(any(test, feature = "testing")) {
         return std::env::var("POLKA_NET_TOOLS").is_ok_and(|v| v.split(',').any(|t| t == tool.label().split(' ').next().unwrap_or("")));
     }
     let backend = if tool == Tool::Gio { kind.gvfs_backend() } else { None };
@@ -299,7 +299,7 @@ impl Conn {
 
 fn unescape_gvfs(v: &str) -> String {
     // GVfs escapes like URIs (%20).
-    crate::app::percent_decoded(v).to_string_lossy().into_owned()
+    crate::util::percent_decoded(v).to_string_lossy().into_owned()
 }
 
 fn gvfs_root() -> Option<PathBuf> {
@@ -506,11 +506,11 @@ pub fn auth_failed(msg: &str) -> bool {
 
 pub fn keyring() -> bool {
     static K: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    !cfg!(test) && *K.get_or_init(|| host_ok("command -v secret-tool"))
+    !cfg!(any(test, feature = "testing")) && *K.get_or_init(|| host_ok("command -v secret-tool"))
 }
 
 pub fn keyring_get(id: &str) -> Option<String> {
-    if cfg!(test) {
+    if cfg!(any(test, feature = "testing")) {
         return None;
     }
     let mut c = Command::new("secret-tool");
@@ -527,7 +527,7 @@ pub fn keyring_set(id: &str, label: &str, pw: &str) -> Result<(), String> {
 }
 
 pub fn keyring_clear(id: &str) {
-    if cfg!(test) {
+    if cfg!(any(test, feature = "testing")) {
         return;
     }
     let mut c = Command::new("secret-tool");

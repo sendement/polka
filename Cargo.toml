@@ -5,7 +5,13 @@ edition = "2024"
 license = "MIT"
 description = "Gamepad-first dual-pane file manager"
 
+[workspace]
+members = ["crates/core", "crates/tui"]
+# Plain `cargo build` / `cargo test` cover them all.
+default-members = [".", "crates/core", "crates/tui"]
+
 [dependencies]
+polka-core = { path = "crates/core" }
 eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = "0.36"
 egui_extras = { version = "0.36", features = ["svg_text", "image", "file"] }
@@ -94,6 +100,7 @@ lto = "thin"
 strip = true
 
 [dev-dependencies]
+polka-core = { path = "crates/core", features = ["testing"] }
 egui_kittest = { version = "0.36", features = ["wgpu", "snapshot", "eframe"] }
 
 # egui-winit with one change: Polka's own Wayland clipboard (see

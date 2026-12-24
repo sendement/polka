@@ -132,7 +132,7 @@ fn host_ok(script: &str) -> bool {
 
 /// The tool is on the system (GVfs: with its backend for the kind).
 pub fn available(tool: Tool, kind: Kind) -> bool {
-    if cfg!(test) {
+    if cfg!(any(test, feature = "testing")) {
         if let Ok(v) = std::env::var("POLKA_PHONE_TOOLS") {
             return v.split(',').any(|t| t == tool.program());
         }

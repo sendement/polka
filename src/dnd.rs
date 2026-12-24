@@ -28,6 +28,8 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 use wayland_protocols::xdg::foreign::zv2::client::{zxdg_imported_v2::ZxdgImportedV2, zxdg_importer_v2::ZxdgImporterV2};
 
+pub(crate) use polka_core::uris::{parse_uris, uri_list};
+
 pub(crate) const URIS: &str = "text/uri-list";
 /// The files through xdg-desktop-portal: a key a sandboxed program (a
 /// Flatpak's Telegram, say) trades for paths it may open. (A plain path
@@ -427,52 +429,7 @@ impl State {
     }
 }
 
-/// file:// URIs for a uri-list (percent-encoded).
-pub(crate) fn uri_list(files: &[PathBuf]) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let mut out = String::new();
-    for f in files {
-        out += "file://";
-        for &b in f.as_os_str().as_bytes() {
-            if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
-                out.push(b as char);
-            } else {
-                out += &format!("%{b:02X}");
-            }
-        }
-        out += "\r\n";
-    }
-    out
-}
 
-/// Local paths in a uri-list.
-pub fn parse_uris(text: &str) -> Vec<PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .filter_map(|l| l.strip_prefix("file://"))
-        // file://host/path: skip the host.
-        .map(|l| if l.starts_with('/') { l } else { l.find('/').map_or(l, |i| &l[i..]) })
-        .map(|l| {
-            let b = l.as_bytes();
-            let mut out = Vec::with_capacity(b.len());
-            let mut i = 0;
-            while i < b.len() {
-                if b[i] == b'%' && i + 2 < b.len() {
-                    if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
-                        out.push(v);
-                        i += 3;
-                        continue;
-                    }
-                }
-                out.push(b[i]);
-                i += 1;
-            }
-            PathBuf::from(std::ffi::OsString::from_vec(out))
-        })
-        .collect()
-}
 
 /// Reads what an offer holds as a uri-list (the giver writes into a pipe).
 fn receive(conn: &Connection, offer: &WlDataOffer) -> Option<Vec<PathBuf>> {

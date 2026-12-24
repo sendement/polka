@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 pub fn roots() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = dirs::data_dir().map(|d| d.join("Trash")).into_iter().collect();
     // Tests only ever touch their own home trash.
-    if !cfg!(test) {
+    if !cfg!(any(test, feature = "testing")) {
         let uid = unsafe { libc::getuid() };
-        for m in crate::usage::mounts() {
+        for m in crate::mounts::mounts() {
             v.push(m.path.join(format!(".Trash-{uid}")));
             v.push(m.path.join(".Trash").join(uid.to_string()));
         }
@@ -70,7 +70,7 @@ pub fn info_of(item: &Path) -> Option<PathBuf> {
 pub fn origin(item: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(info_of(item)?).ok()?;
     let raw = text.lines().map(str::trim).find_map(|l| l.strip_prefix("Path="))?;
-    let p = crate::app::percent_decoded(raw);
+    let p = crate::util::percent_decoded(raw);
     if p.is_absolute() {
         return Some(p);
     }

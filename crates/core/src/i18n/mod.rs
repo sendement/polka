@@ -119,7 +119,7 @@ mod tests {
             for e in std::fs::read_dir(dir).unwrap().flatten() {
                 let p = e.path();
                 if p.is_dir() {
-                    if !p.ends_with("i18n") {
+                    if !p.ends_with("i18n") && !p.ends_with("target") {
                         walk(&p, used);
                     }
                 } else if p.extension().is_some_and(|x| x == "rs") {
@@ -137,7 +137,11 @@ mod tests {
                 }
             }
         }
-        walk(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut used);
+        // The whole workspace: the windowed Polka, the core, the terminal one.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        walk(&root.join("src"), &mut used);
+        walk(&root.join("crates"), &mut used);
+        assert!(used.len() > 500, "found only {} strings: wrong place?", used.len());
         for (code, _, t) in &LANGUAGES[1..] {
             let mut seen = std::collections::HashSet::new();
             for (k, _) in t.iter() {

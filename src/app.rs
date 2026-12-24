@@ -405,40 +405,6 @@ impl Pane {
     }
 }
 
-pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (a.peek().copied(), b.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, _) => return Ordering::Less,
-            (_, None) => return Ordering::Greater,
-            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let take = |it: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut s = String::new();
-                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) {
-                        s.push(c);
-                        it.next();
-                    }
-                    s
-                };
-                let (na, nb) = (take(&mut a), take(&mut b));
-                let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
-                let o = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
-                if o != Ordering::Equal {
-                    return o;
-                }
-            }
-            (Some(x), Some(y)) => {
-                let o = x.to_lowercase().cmp(y.to_lowercase());
-                if o != Ordering::Equal {
-                    return o;
-                }
-                a.next();
-                b.next();
-            }
-        }
-    }
-}
 
 /// Folders first (optional), then the key in its natural order: names A→Z,
 /// biggest and newest first, types A→Z. `sort_reverse` flips the key only.
@@ -1806,7 +1772,12 @@ impl App {
         let (msg_tx, msg_rx) = crossbeam_channel::unbounded();
         apply_accent(&ctx, &cfg);
         crate::fonts::install_with(&ctx, cfg.viewer.font.as_deref());
-        crate::locks::set_waker(ctx.clone());
+        {
+            let c = ctx.clone();
+            crate::locks::set_waker(move || c.request_repaint());
+        }
+        // Converting documents (in the core) runs LibreOffice as the viewer does.
+        polka_core::office::set(polka_core::office::Office { convert: crate::viewer::docs::office_convert, scratch: crate::viewer::docs::office_scratch, have: crate::viewer::docs::have_libreoffice });
         crate::packages::set_waker(ctx.clone());
         let mut app = Self {
             cfg,
@@ -5690,25 +5661,6 @@ pub fn arg_path(arg: &std::ffi::OsStr) -> PathBuf {
     percent_decoded(&rest[rest.find('/').unwrap_or(0)..])
 }
 
-/// A path with %XX escapes (URIs, .trashinfo files) as it is on disk.
-pub fn percent_decoded(rest: &str) -> PathBuf {
-    use std::os::unix::ffi::OsStringExt;
-    let bytes = rest.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(b) = u8::from_str_radix(&rest[i + 1..i + 3], 16) {
-                out.push(b);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    PathBuf::from(std::ffi::OsString::from_vec(out))
-}
 
 /// Image types the icon loaders can draw.
 pub fn is_icon_image(name: &str) -> bool {
@@ -5773,23 +5725,12 @@ pub const TRASH_FULL: usize = 10;
 pub const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 /// The home trash's files folder.
+pub use polka_core::util::{human_size, natural_cmp, percent_decoded};
+
 pub fn trash_files() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("Trash/files"))
 }
 
-pub fn human_size(n: u64) -> String {
-    const U: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-    if n < 1024 {
-        return format!("{n} B");
-    }
-    let mut v = n as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < U.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    format!("{v:.1} {}", U[i])
-}
 
 pub fn fmt_time(t: i64) -> String {
     use chrono::{Local, TimeZone};

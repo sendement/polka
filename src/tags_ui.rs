@@ -190,7 +190,7 @@ pub fn draw(ui: &mut Ui, ed: &mut TagEditor) -> Option<TagEv> {
                 ui.painter().line_segment([pos2(cb.min.x + 4.0, cb.center().y), pos2(cb.max.x - 4.0, cb.center().y)], Stroke::new(2.0, Color32::WHITE));
             }
             let dot = pos2(rect.min.x + 40.0, rect.center().y);
-            ui.painter().circle_filled(dot, 5.0, crate::tags::color(&ed.tags[i], v.dark_mode));
+            ui.painter().circle_filled(dot, 5.0, crate::tags_ui::color(&ed.tags[i], v.dark_mode));
             ui.painter().text(pos2(rect.min.x + 54.0, rect.center().y), Align2::LEFT_CENTER, &ed.tags[i], FontId::proportional(15.0), v.text_color());
             // Look for it (the mouse's way; □ on the pad).
             let find = Rect::from_center_size(pos2(rect.max.x - 18.0, rect.center().y), Vec2::splat(26.0));
@@ -219,4 +219,10 @@ pub fn draw(ui: &mut Ui, ed: &mut TagEditor) -> Option<TagEv> {
         });
     });
     ev
+}
+
+/// A tag's colour: the same for the same name, everywhere.
+pub fn color(tag: &str, dark: bool) -> egui::Color32 {
+    let (s, v) = if dark { (0.6, 0.9) } else { (0.75, 0.7) };
+    egui::ecolor::HsvaGamma { h: crate::tags::hue(tag), s, v, a: 1.0 }.into()
 }

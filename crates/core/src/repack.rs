@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 
 /// Built from tools/unarc-cli/unarc-cli.c (see its README).
-const UNARC_CLI: &[u8] = include_bytes!("../tools/unarc-cli/unarc-cli.exe");
+const UNARC_CLI: &[u8] = include_bytes!("../../../tools/unarc-cli/unarc-cli.exe");
 
 /// Polka's Wine prefix: its own, set to draw no windows.
 fn prefix() -> PathBuf {

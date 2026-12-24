@@ -14,7 +14,7 @@ pub fn set(path: &Path) -> Result<(), String> {
 fn set_on(path: &Path, desk: &str) -> Result<(), String> {
     let path = crate::sandbox::host_path(path);
     let p = path.to_string_lossy().into_owned();
-    let uri = crate::dnd::uri_list(std::slice::from_ref(&path)).trim_end().to_string();
+    let uri = crate::uris::uri_list(std::slice::from_ref(&path)).trim_end().to_string();
     let desk = desk.to_lowercase();
     let on = |name: &str| desk.split(':').any(|d| d == name);
     crate::log::line(format!("wallpaper: {p} on {desk:?}"));
@@ -71,22 +71,22 @@ fn run(prog: &str, args: &[&str]) -> bool {
 }
 
 fn have(prog: &str) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     return bin(prog).exists();
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "testing")))]
     run("sh", &["-c", "command -v \"$0\"", prog])
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 thread_local! {
     /// Tests: the desktops' tools are stand-ins from here (none of the real ones run).
     static BIN: std::cell::RefCell<std::path::PathBuf> = Default::default();
 }
 
 fn bin(prog: &str) -> std::path::PathBuf {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     return BIN.with(|b| b.borrow().join(prog));
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "testing")))]
     std::path::PathBuf::from(prog)
 }
 
@@ -109,7 +109,7 @@ fn xfce(p: &str) -> bool {
 /// org.freedesktop.portal.Wallpaper (GNOME's and KDE's portals have it).
 fn portal(uri: &str) -> bool {
     // (Tests never reach the real desktop.)
-    if cfg!(test) {
+    if cfg!(any(test, feature = "testing")) {
         return false;
     }
     use std::collections::HashMap;

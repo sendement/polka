@@ -782,7 +782,7 @@ pub fn extract_to_temp(archive: &Path, inner: &str) -> std::io::Result<PathBuf> 
 
 /// Like `extract_to_temp` but never reuses an earlier extraction (tests
 /// read the same path after the archive changed).
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub fn extract_to_temp_fresh(archive: &Path, inner: &str) -> std::io::Result<PathBuf> {
     let dir = temp_root().join(format!("fresh-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
     std::fs::create_dir_all(&dir)?;

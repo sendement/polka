@@ -2995,7 +2995,7 @@ fn tag_pills(ui: &Ui, tags: &[String], room: Rect, font: FontId) {
             return;
         }
         let pill = Rect::from_min_size(pos2(x, room.center().y - h / 2.0), vec2(w, h));
-        let c = crate::tags::color(t, dark);
+        let c = crate::tags_ui::color(t, dark);
         ui.painter().rect(pill, h / 2.0, c.gamma_multiply(0.25), Stroke::new(1.0, c), StrokeKind::Inside);
         ui.painter().galley(pos2(pill.min.x + 6.0, pill.center().y - g.size().y / 2.0), g, ui.visuals().text_color());
         x += w + 4.0;
@@ -3007,7 +3007,7 @@ fn tag_dots(ui: &Ui, tags: &[String], at: Pos2) {
     let dark = ui.visuals().dark_mode;
     for (i, t) in tags.iter().take(4).enumerate() {
         let c = pos2(at.x + i as f32 * 9.0, at.y);
-        ui.painter().circle(c, 4.0, crate::tags::color(t, dark), Stroke::new(1.0, ui.visuals().panel_fill));
+        ui.painter().circle(c, 4.0, crate::tags_ui::color(t, dark), Stroke::new(1.0, ui.visuals().panel_fill));
     }
 }
 

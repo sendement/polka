@@ -221,7 +221,7 @@ pub enum History {
 
 impl Job {
     /// A job nobody watches, for internal steps.
-    pub(crate) fn detached() -> Self {
+    pub fn detached() -> Self {
         Job {
             label: String::new(),
             done: AtomicU64::new(0),
@@ -249,7 +249,7 @@ impl Job {
     }
 
     /// A job that only shows (tests of the progress panel).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub fn shown(label: &str, target: &str, done: u64, total: u64, current: &str, secs: u64) -> Self {
         let j = Job { label: label.into(), target: target.into(), started: Instant::now() - std::time::Duration::from_secs(secs), ..Job::detached() };
         j.done.store(done, Ordering::Relaxed);
@@ -290,7 +290,7 @@ impl Job {
     }
 
     /// Cancelled: stop (between files too, not only inside them).
-    pub(crate) fn check(&self) -> io::Result<()> {
+    pub fn check(&self) -> io::Result<()> {
         if self.cancel.load(Ordering::Relaxed) && !self.rolling_back.load(Ordering::Relaxed) {
             Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
         } else {
@@ -840,7 +840,7 @@ fn room_needed(sources: &[Location], sizes: &[u64], dest: &Path, mv: bool, polic
 }
 
 fn no_room(need: u64, free: u64) -> io::Error {
-    use crate::app::human_size;
+    use crate::util::human_size;
     io::Error::new(io::ErrorKind::StorageFull, format!("{}: {} {}, {} {}", tr("Not enough space on the disk"), tr("needs"), human_size(need), tr("free"), human_size(free)))
 }
 
@@ -1267,7 +1267,7 @@ fn walk(root: &Path, base: &Path, out: &mut Vec<(PathBuf, String)>) {
     }
 }
 
-pub(crate) fn compress(sources: &[PathBuf], out: &Path, opts: &CompressOpts, job: &Job) -> io::Result<()> {
+pub fn compress(sources: &[PathBuf], out: &Path, opts: &CompressOpts, job: &Job) -> io::Result<()> {
     job.total.store(sources.iter().map(|s| tree_size(s)).sum(), Ordering::Relaxed);
     let mut items = Vec::new();
     for s in sources {

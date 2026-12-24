@@ -11,9 +11,7 @@ use crossbeam_channel::{Receiver, TryRecvError};
 use super::audio::Playback;
 use crate::i18n::tr;
 
-pub const EXTS: &[&str] = &[
-    "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts", "3gp", "ogv", "vob", "divx", "asf",
-];
+pub use polka_core::media::VIDEO as EXTS;
 
 pub fn is_video(name: &str) -> bool {
     let lower = name.to_lowercase();

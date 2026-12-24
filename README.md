@@ -153,6 +153,20 @@ scrollback, start folder.
 History and saved commands are put in, not run: ✕ held runs them. History merges the shell's own (fish, zsh, bash) with what was run from here. In the Flatpak the
 shell runs on the host (`flatpak-spawn` and `script`), with resizes, Ctrl+C and the current folder.
 
+## In a terminal (preview)
+
+`polka-tui` is Polka for a text console or a terminal emulator, from the same code as the window
+(the `polka-core` crate). It's early: two panes, tabs, opening archives as folders, copy, move,
+rename, new folder, trash and delete with progress, chosen with Space, Ctrl+A or a frame pulled
+with the mouse. Keys as in other two-pane file managers (F2 rename, F5 copy and F6 move into the
+other pane, F7 new folder, F8 trash, Shift+Del delete, F3 one or two panes, Tab the other pane,
+Ctrl+T / Ctrl+W tabs, `.` hidden files, q quit); the gamepad works as in the window. Icons drawn
+in characters (and pictures in terminals that show them) are coming.
+
+```sh
+polka-tui [DIR | ARCHIVE]
+```
+
 ## Steam
 
 Sidebar → Steam: **Games** lists the installed games of every library (folders without a manifest
@@ -454,9 +468,13 @@ Needs Rust, libarchive and zstd (`pacman -S libarchive zstd`).
 ```sh
 cargo build --release
 ./target/release/polka [DIR | FILE | ARCHIVE | file://URI]
+./target/release/polka-tui [DIR | ARCHIVE]
 ```
 
-Arch package: `makepkg -si` in `packaging/arch` builds the tagged release (the binary, desktop
+The repository is a Cargo workspace: the window at the root (`src/`), what both share in
+`crates/core`, the terminal version in `crates/tui`.
+
+Arch package: `makepkg -si` in `packaging/arch` builds the tagged release (both programs, desktop
 entry and icon).
 Video playback and thumbnails need `ffmpeg` (or `ffmpegthumbnailer` for thumbnails); so does
 music in formats Symphonia can't decode.
@@ -492,7 +510,7 @@ After changing dependencies, regenerate `packaging/flatpak/cargo-sources.json` w
 ```sh
 cargo test
 # offscreen UI renders (needs a GPU):
-POLKA_TEST_DIR=/some/dir POLKA_SHOT_DIR=/tmp/shots cargo test -- --ignored screens
+POLKA_TEST_DIR=/some/dir POLKA_SHOT_DIR=/tmp/shots cargo test -p polka -- --ignored screens
 ```
 
 The README's screenshots come from `demo_shots`, which builds a made-up home folder; see its

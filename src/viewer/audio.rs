@@ -11,10 +11,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Receiver;
 use rodio::{Player, Source};
 
-pub const EXTS: &[&str] = &[
-    "mp3", "flac", "ogg", "oga", "opus", "m4a", "m4b", "aac", "alac", "wav", "wave", "aif", "aiff", "aifc", "caf", "mka", "wma", "ape", "wv",
-    "mpc", "mp2", "spx", "tta", "dsf", "dff",
-];
+pub use polka_core::media::AUDIO as EXTS;
 
 pub fn is_audio(name: &str) -> bool {
     let lower = name.to_lowercase();

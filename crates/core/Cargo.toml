@@ -1,0 +1,35 @@
+[package]
+name = "polka-core"
+version = "0.71.0"
+edition = "2024"
+license = "MIT"
+description = "What the windowed and the terminal Polka share"
+publish = false
+
+[features]
+# Tests of the programs built on it: nothing real is launched, mounted or
+# asked of the keyring (as in the core's own tests).
+testing = []
+
+[dependencies]
+libc = "0.2"
+zbus = "5"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico", "bmp", "gif", "webp", "tiff"] }
+gilrs = "0.11"
+compress-tools = "0.16"
+freedesktop-desktop-entry = "0.8"
+trash = "5"
+zip = { version = "9", default-features = false, features = ["deflate", "bzip2", "zstd", "aes-crypto"] }
+tar = "0.4"
+flate2 = "1"
+zstd = { version = "0.14", features = ["zstdmt", "pkg-config"] }
+xz2 = "0.1"
+serde = { version = "1", features = ["derive"] }
+dirs = "7"
+calamine = { version = "0.37", features = ["dates"] }
+rust_xlsxwriter = "0.101"
+csv = "1.4"
+encoding_rs = "0.8"
+crossbeam-channel = "0.5"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+serde_json = "1"

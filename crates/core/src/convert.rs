@@ -91,9 +91,9 @@ pub fn group_of(name: &str) -> Option<Group> {
     let e = ext(name);
     if IMAGE_OWN.contains(&e.as_str()) || IMAGE_TOOL.contains(&e.as_str()) {
         Some(Group::Image)
-    } else if crate::viewer::audio::EXTS.contains(&e.as_str()) {
+    } else if crate::media::AUDIO.contains(&e.as_str()) {
         Some(Group::Audio)
-    } else if crate::viewer::video::EXTS.contains(&e.as_str()) {
+    } else if crate::media::VIDEO.contains(&e.as_str()) {
         Some(Group::Video)
     } else if crate::table::is_table(name) {
         Some(Group::Table)
@@ -219,7 +219,7 @@ static FOUND: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
 
 /// A tool on the system (the host's, from Flatpak).
 pub fn has(tool: &'static str) -> bool {
-    if cfg!(test) {
+    if cfg!(any(test, feature = "testing")) {
         if let Ok(v) = std::env::var("POLKA_CONVERT_TOOLS") {
             return v.split(',').any(|t| t == tool);
         }
@@ -272,8 +272,8 @@ pub fn targets(g: Group) -> Vec<Target> {
             v
         }
         Group::Table => crate::table::FORMATS.iter().map(|f| Target::Table(*f)).collect(),
-        Group::Document if crate::viewer::docs::have_libreoffice() => vec![Target::Pdf, Target::Docx, Target::Odt, Target::Rtf, Target::Doc, Target::Txt],
-        Group::Slides if crate::viewer::docs::have_libreoffice() => vec![Target::Pdf, Target::Pptx, Target::Odp, Target::Ppt],
+        Group::Document if crate::office::have_libreoffice() => vec![Target::Pdf, Target::Docx, Target::Odt, Target::Rtf, Target::Doc, Target::Txt],
+        Group::Slides if crate::office::have_libreoffice() => vec![Target::Pdf, Target::Pptx, Target::Odp, Target::Ppt],
         _ => Vec::new(),
     }
 }
@@ -284,7 +284,7 @@ pub fn refusal(path: &Path, name: &str) -> Option<&'static str> {
     match g {
         Group::Image if IMAGE_TOOL.contains(&ext(name).as_str()) && !(has("magick") || has("heif-dec") || has("ffmpeg")) => Some(crate::i18n::tr("needs ImageMagick or libheif")),
         Group::Audio | Group::Video if !has("ffmpeg") => Some(crate::i18n::tr("needs ffmpeg")),
-        Group::Document | Group::Slides if !crate::viewer::docs::have_libreoffice() => Some(crate::i18n::tr("needs LibreOffice")),
+        Group::Document | Group::Slides if !crate::office::have_libreoffice() => Some(crate::i18n::tr("needs LibreOffice")),
         Group::Archive if crate::archive_rw::probe_encrypted(&crate::volumes::first(path)).unwrap_or(false) => Some(crate::i18n::tr("password-protected")),
         _ => None,
     }
@@ -431,9 +431,9 @@ fn scratch(name: &str) -> PathBuf {
 /// By LibreOffice, in a folder of its own (it names the file after the
 /// original), then put in place.
 fn office(src: &Path, out: &Path, t: Target) -> Result<(), String> {
-    let dir = crate::viewer::docs::office_scratch()?;
+    let dir = crate::office::office_scratch()?;
     let _ = std::fs::remove_dir_all(&dir);
-    let r = crate::viewer::docs::office_convert(src, t.office(), &dir).and_then(|made| {
+    let r = crate::office::office_convert(src, t.office(), &dir).and_then(|made| {
         // (Its text comes with a byte-order mark nothing here wants.)
         if t == Target::Txt {
             if let Ok(b) = std::fs::read(&made) {
@@ -717,7 +717,7 @@ mod tests {
     #[test]
     #[ignore]
     fn office_for_real() {
-        if !crate::viewer::docs::have_libreoffice() {
+        if !crate::office::have_libreoffice() {
             return eprintln!("no LibreOffice here");
         }
         // (Somewhere LibreOffice's Flatpak may go; from /run a copy.)
@@ -728,7 +728,7 @@ mod tests {
         // (The viewer's fixtures are too bare for LibreOffice: a real
         // document, made by LibreOffice from text.)
         std::fs::write(d.join("quarter.txt"), "Quarterly report\n\nSales grew twelve percent.\n").unwrap();
-        let made = crate::viewer::docs::office_convert(&d.join("quarter.txt"), "docx", &d.join("made")).unwrap();
+        let made = crate::office::office_convert(&d.join("quarter.txt"), "docx", &d.join("made")).unwrap();
         std::fs::rename(made, d.join("quarter.docx")).unwrap();
         std::fs::remove_file(d.join("quarter.txt")).unwrap();
         // A flat presentation it reads as is.

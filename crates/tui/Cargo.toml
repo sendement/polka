@@ -1,0 +1,22 @@
+[package]
+name = "polka-tui"
+version = "0.71.0"
+edition = "2024"
+license = "MIT"
+description = "Polka in the terminal: the gamepad-first dual-pane file manager for a TTY or any terminal"
+publish = false
+
+[[bin]]
+name = "polka-tui"
+path = "src/main.rs"
+
+[dependencies]
+polka-core = { path = "../core" }
+ratatui = "0.30"
+crossbeam-channel = "0.5"
+dirs = "7"
+unicode-width = "0.2"
+
+[dev-dependencies]
+polka-core = { path = "../core", features = ["testing"] }
+zip = { version = "9", default-features = false, features = ["deflate", "bzip2", "zstd", "aes-crypto"] }

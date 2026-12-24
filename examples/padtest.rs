@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 //! Prints actions from the gamepad thread; for checking mappings.
-#[path = "../src/input.rs"]
-mod input;
+use polka_core::input;
 
 fn main() {
     let (tx, rx) = crossbeam_channel::unbounded();
