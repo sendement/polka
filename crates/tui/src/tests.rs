@@ -343,6 +343,212 @@ fn a_long_path_keeps_its_end_in_the_title() {
     assert!(top.contains("the-end") && top.contains('…'), "{top}");
 }
 
+// ---------------------------------------------------------------- a file shown
+
+impl H {
+    fn look_for(&mut self, what: &str, ok: impl Fn(&mut H) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ok(self) {
+            assert!(Instant::now() < end, "{what}:\n{}", self.screen());
+            std::thread::sleep(Duration::from_millis(10));
+            self.draw();
+        }
+    }
+
+    fn put(&mut self, name: &str, data: impl AsRef<[u8]>) {
+        std::fs::write(self.dir.join(name), data).unwrap();
+        self.app.run(crate::app::Cmd::Refresh);
+        let p = self.app.pane_mut();
+        p.cursor = p.entries.iter().position(|e| e.name == name).unwrap();
+        self.draw();
+    }
+}
+
+fn text(h: &H) -> &crate::view::TextView {
+    match &h.app.viewer.as_ref().unwrap().what {
+        crate::view::What::Text(t) => t,
+        _ => panic!("not text"),
+    }
+}
+
+fn image(h: &H) -> &crate::view::ImageView {
+    match &h.app.viewer.as_ref().unwrap().what {
+        crate::view::What::Image(v) => v,
+        _ => panic!("not a picture"),
+    }
+}
+
+#[test]
+fn text_is_shown_wrapped_coloured_and_searched() {
+    let mut h = H::new("text", &[]);
+    let long = "слово ".repeat(40);
+    let code = format!("// Заметка\nfn main() {{\n\tlet x = \"строка\";\n}}\n{long}\n{}Конец ИГОЛКА тут\nиголка\n\x1b[31mred", "line\n".repeat(60));
+    h.put("a.rs", code);
+    h.press(KeyCode::Enter);
+    h.look_for("colours", |h| text(h).doc.highlighted);
+    h.draw();
+    let s = h.screen();
+    assert!(s.contains("  1  // Заметка") && s.contains("    let x"), "{s}");
+    let b = h.term.backend().buffer();
+    let at = (0..100).find(|x| b[(*x, 1)].symbol() == "/").unwrap();
+    assert_eq!(b[(at, 1)].fg, ratatui::style::Color::DarkGray);
+    // Wrapped at a space; unwrapped it's one row.
+    let of = |h: &H| text(h).rows.iter().filter(|r| r.line == 4).count();
+    assert!(of(&h) == 3 && s.contains("\n     слово"), "{} {s}", of(&h));
+    h.press(KeyCode::Char('w'));
+    assert_eq!(of(&h), 1);
+    h.press(KeyCode::Right);
+    assert_eq!(text(&h).left, 8);
+    h.press(KeyCode::Char('w'));
+    // Found in any case, one after another, and round.
+    h.press(KeyCode::Char('/'));
+    h.type_text("иголка");
+    h.press(KeyCode::Enter);
+    assert_eq!(text(&h).found.len(), 2);
+    assert!(h.screen().contains("ИГОЛКА") && h.screen().contains("«иголка» 1 / 2"), "{}", h.screen());
+    h.press(KeyCode::Char('n'));
+    h.press(KeyCode::Char('n'));
+    assert_eq!(text(&h).at, 0);
+    h.press(KeyCode::End);
+    let s = h.screen();
+    assert!(s.contains("·[31mred"), "nothing that commands the terminal: {s}");
+    h.press(KeyCode::Char('/'));
+    h.type_text("zzz");
+    h.press(KeyCode::Enter);
+    assert!(text(&h).found.is_empty() && h.app.msg.as_ref().unwrap().1);
+    h.press(KeyCode::Esc);
+    assert!(h.app.viewer.is_none());
+    assert_eq!(h.cursor_name(), "a.rs");
+}
+
+fn png(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(f(x, y))).write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+/// Colours of the cells of the frame that hold a picture.
+fn painted(h: &H) -> Vec<(u16, u16)> {
+    let b = h.term.backend().buffer();
+    (1..19).flat_map(|y| (0..100).map(move |x| (x, y))).filter(|p| b[*p].symbol() != " " || b[*p].bg != ratatui::style::Color::Reset).collect()
+}
+
+#[test]
+fn pictures_are_shown_and_leafed_through() {
+    let mut h = H::new("view", &["z.txt"]);
+    h.icons(Mode::Mosaic { truecolor: true });
+    h.put("b.png", png(200, 100, |_, _| BLUE));
+    h.put("a.png", png(400, 100, |x, _| if x < 200 { RED } else { BLUE }));
+    h.press(KeyCode::Enter);
+    h.look_for("a picture", |h| painted(h).len() > 1);
+    // 800×288 of the screen for 400×100: 640×... no more than as it is.
+    let p = painted(&h);
+    let (w, t) = (p.iter().map(|p| p.0).max().unwrap() - p.iter().map(|p| p.0).min().unwrap() + 1, p.iter().map(|p| p.1).max().unwrap() - p.iter().map(|p| p.1).min().unwrap() + 1);
+    assert_eq!((w, t), (50, 7), "as it is, in the middle");
+    let b = h.term.backend().buffer();
+    assert_eq!(b[(30, 9)].fg, ratatui::style::Color::Rgb(200, 30, 30));
+    assert_eq!(b[(60, 9)].fg, ratatui::style::Color::Rgb(30, 60, 200));
+    assert!(h.screen().contains("400 × 100 · 1 / 2"), "{}", h.screen());
+    // Bigger: only the middle, then moved to the left edge.
+    for _ in 0..8 {
+        h.pad(Action::RightTrigger);
+    }
+    for _ in 0..12 {
+        h.pad(Action::Left);
+    }
+    assert!(image(&h).zoom > 4.0);
+    h.look_for("the left edge", |h| painted(h).len() == 1800 && h.term.backend().buffer()[(99, 9)].fg == ratatui::style::Color::Rgb(200, 30, 30));
+    h.press(KeyCode::Char('0'));
+    // The next one of the folder; the cursor goes along.
+    h.pad(Action::Right);
+    h.look_for("the next", |h| h.term.backend().buffer()[(50, 9)].fg == ratatui::style::Color::Rgb(30, 60, 200) && painted(h).len() < 400);
+    h.pad(Action::Back);
+    assert_eq!(h.cursor_name(), "b.png");
+    h.put("bad.png", "not a picture");
+    h.press(KeyCode::Enter);
+    h.look_for("its error", |h| painted(h).iter().any(|p| h.term.backend().buffer()[*p].fg == ratatui::style::Color::Red));
+}
+
+#[test]
+fn a_picture_in_each_kind_of_terminal() {
+    let noise = png(300, 200, |x, y| [(x * 7) as u8, (y * 5) as u8, (x * y) as u8, 255]);
+    for mode in [Mode::Kitty, Mode::Sixel, Mode::Console] {
+        let mut h = H::new(&format!("big{mode:?}"), &["d/"]);
+        h.icons(mode);
+        h.app.icons.before();
+        h.put("n.png", &noise);
+        h.press(KeyCode::Enter);
+        let first = std::cell::RefCell::new(String::new());
+        h.look_for("a picture", |h| {
+            let new = h.app.icons.before();
+            first.borrow_mut().push_str(&String::from_utf8_lossy(&new));
+            match mode {
+                Mode::Kitty => h.screen().contains(&art::kitty_cell(5, 9)),
+                Mode::Sixel => h.app.icons.moved() && h.app.icons.after().starts_with(b"\x1b["),
+                _ => h.screen().chars().filter(|c| (0xF000..0xF200).contains(&(*c as u32))).count() > 300,
+            }
+        });
+        first.borrow_mut().push_str(&String::from_utf8_lossy(&h.app.icons.before()));
+        if mode == Mode::Kitty {
+            assert!(first.borrow().contains("a=T"));
+        }
+        h.press(KeyCode::Esc);
+        let out = String::from_utf8(h.app.icons.before()).unwrap();
+        match mode {
+            Mode::Kitty => assert!(out.contains("a=d,d=I"), "the terminal forgets it"),
+            Mode::Sixel => assert!(h.app.icons.moved()),
+            _ => assert!(h.app.icons.moved() && first.borrow().contains("\x1b]P4") && out.contains("\x1b]P4"), "its colours, then the icons' again"),
+        }
+    }
+}
+
+#[test]
+fn octants_mix_colours_and_fit_the_font() {
+    let pal = art::palette_for(&[]);
+    let grey = pic(40, 80, |_, _| [150, 150, 150, 255]);
+    let o = art::octants(&grey, &pal);
+    let (mut sum, mut n) = (0.0, 0.0);
+    for c in o.iter().flatten() {
+        assert!(c.bg < 8);
+        for i in 0..8 {
+            sum += pal[if c.parts >> i & 1 == 1 { c.fg } else { c.bg } as usize][1] as f32;
+            n += 1.0;
+        }
+    }
+    assert!((sum / n - 150.0f32).abs() < 12.0, "{}", sum / n);
+    assert_eq!(art::oct_shape(0b0000_0001, 8, 16), [vec![0xF0; 4], vec![0; 12]].concat());
+    assert_eq!(art::oct_shape(0b1000_0000, 8, 16), [vec![0; 12], vec![0x0F; 4]].concat());
+    let t = vt::text_font(&font(&[' ', 'a']), &[]);
+    let all: Vec<Vec<u8>> = (0..=255).map(|p| art::oct_shape(p, 8, 16)).collect();
+    assert!(vt::Slots::new(&t).place(&all.iter().collect::<Vec<_>>()).is_some());
+}
+
+#[test]
+fn properties_count_what_is_inside() {
+    let mut h = H::new("props", &["d/a.txt", "d/sub/b.txt", "c.txt"]);
+    h.press(KeyCode::Char('i'));
+    h.look_for("the sum", |h| h.screen().contains("(40 B)"));
+    let s = h.screen();
+    assert!(s.contains("Properties") && s.contains("2 files · 1 folder"), "{s}");
+    h.press(KeyCode::Enter);
+    assert!(h.app.overlay.is_none());
+    h.key(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    h.key(KeyCode::Enter, KeyModifiers::ALT);
+    h.look_for("of all", |h| h.screen().contains("3 files · 1 folder"));
+}
+
+#[test]
+fn other_files_go_to_other_programs() {
+    let mut h = H::new("outside", &["song.mp3"]);
+    h.app.desktop = false;
+    h.press(KeyCode::Enter);
+    assert!(h.app.msg.as_ref().unwrap().1, "said, in a bare console");
+    assert!(polka_core::launch::LAUNCHED.with(|l| l.borrow().is_empty()));
+    h.app.desktop = true;
+    h.press(KeyCode::Enter);
+    assert!(h.app.viewer.is_none() && polka_core::launch::LAUNCHED.with(|l| l.borrow()[0].contains("song.mp3")));
+}
+
 // ---------------------------------------------------------------- icons
 
 /// A picture: a colour (or nothing) for each place.
@@ -374,14 +580,14 @@ fn pictures_as_sixel_and_kitty() {
     let s = String::from_utf8(art::sixel(&p, [0; 3])).unwrap();
     // Blue sorts first; its first column is full, red has the other four.
     assert!(s.starts_with("\x1bP0;1;0q\"1;1;5;7#0;2;12;24;78#1;2;78;12;12"), "{s:?}");
-    assert!(s.contains("#0~!4?$#1?!4~$-") && s.ends_with("\x1b\\"), "{s:?}");
+    assert!(s.contains("#0~$#1?!4~$-") && s.ends_with("\x1b\\"), "{s:?}");
     // Many colours are brought down to what Sixel can have.
     let many = String::from_utf8(art::sixel(&pic(64, 64, |x, y| [x as u8 * 4, y as u8 * 4, (x * y) as u8, 255]), [0; 3])).unwrap();
     assert!(many.matches(";2;").count() <= 255);
 
-    let k = String::from_utf8(art::kitty_send(&pic(64, 64, |_, _| RED), 7, 8, 4)).unwrap();
+    let k = String::from_utf8(art::kitty_send(&pic(64, 64, |x, y| [(x * 37 ^ y * 91) as u8, (x * y * 13) as u8, (x * x + y * 7) as u8, 255]), 7, 8, 4)).unwrap();
     let parts: Vec<&str> = k.split_terminator("\x1b\\").collect();
-    assert!(parts.len() > 1 && parts[0].starts_with("\x1b_Ga=T,U=1,q=2,f=32,i=7,s=64,v=64,c=8,r=4,m=1;"));
+    assert!(parts.len() > 1 && parts[0].starts_with("\x1b_Ga=T,U=1,q=2,f=32,o=z,i=7,s=64,v=64,c=8,r=4,m=1;"));
     assert!(parts.last().unwrap().starts_with("\x1b_Gq=2,m=0;"));
     assert_eq!(art::kitty_cell(1, 0), "\u{10EEEE}\u{30D}\u{305}");
 }

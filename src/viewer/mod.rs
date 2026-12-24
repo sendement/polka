@@ -9,11 +9,11 @@ pub mod glue;
 pub mod image;
 pub mod md;
 pub mod player;
-pub mod syntax;
-pub mod text;
 pub mod theme;
 pub mod video;
 pub mod video_app;
+
+pub use polka_core::{syntax, textdoc as text};
 
 use std::path::{Path, PathBuf};
 

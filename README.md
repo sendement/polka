@@ -174,6 +174,14 @@ way the terminal can:
 
 `--icons=mosaic`, `--icons=pictures` or `--icons=off` choose by hand.
 
+Enter shows text and pictures right there; other files open in the desktop's program for them (`o`
+does that with any file, and △ or F9 → "View as text" shows any file as text). Text has its
+colours, wrapped lines (`w` for whole ones) and search (`/`, then `n` and `N`). Pictures (SVG, HEIC,
+AVIF and the like too) are shown as well as the terminal can: ← → go through the folder's, `+` `-`
+or the triggers zoom, `1` is the actual size, `0` the whole picture. In the Linux console they're
+made of dots in 16 colours picked for each picture. `i` (or Alt+Enter) shows the properties, with
+what a folder holds.
+
 ```sh
 polka-tui [--icons=MODE] [DIR | ARCHIVE]
 ```

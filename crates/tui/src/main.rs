@@ -7,6 +7,7 @@ mod icons;
 mod pane;
 mod probe;
 mod ui;
+mod view;
 mod vt;
 
 #[cfg(test)]
@@ -129,6 +130,7 @@ fn main() -> std::io::Result<()> {
     let kept = View::load();
     kept.give(&mut app);
 
+    app.desktop = ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
     let mut term = ratatui::try_init()?;
     let console = if icons == "off" { None } else { vt::Console::open() };
     // (The console answers none of these questions.)

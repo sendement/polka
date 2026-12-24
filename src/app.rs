@@ -5599,10 +5599,7 @@ impl App {
         let p = self.pane();
         let targets = p.targets();
         let loc = p.loc.display();
-        let kind_of = |e: &Entry| {
-            let kind = if e.is_dir { tr("Folder").to_string() } else { mime_guess::from_path(&e.name).first_raw().map(str::to_string).unwrap_or_else(|| tr("File").into()) };
-            if e.is_link { format!("{kind} ({})", tr("Link")) } else { kind }
-        };
+        let kind_of = polka_core::util::kind_name;
         let found: Vec<(Entry, Option<PathBuf>)> = targets.iter().map(|e| (e.clone(), p.entry_path(e))).collect();
         let total = Arc::new(Measure::default());
         let mut rows = Vec::new();
@@ -5634,7 +5631,8 @@ impl App {
             }
         }
         let is_dir = found.len() == 1 && found[0].0.is_dir;
-        crate::props::measure(measured, total.clone(), self.ctx.clone());
+        let ctx = self.ctx.clone();
+        crate::props::measure(measured, total.clone(), move || ctx.request_repaint());
         self.overlay = Some(Overlay::Props(Props { rows, icon, is_dir, total, items }));
     }
 }
@@ -5725,31 +5723,14 @@ pub const TRASH_FULL: usize = 10;
 pub const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 /// The home trash's files folder.
-pub use polka_core::util::{human_size, natural_cmp, percent_decoded};
+pub use polka_core::util::{fmt_mode, fmt_time, human_size, natural_cmp, percent_decoded};
 
 pub fn trash_files() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("Trash/files"))
 }
 
 
-pub fn fmt_time(t: i64) -> String {
-    use chrono::{Local, TimeZone};
-    match Local.timestamp_opt(t, 0) {
-        chrono::LocalResult::Single(d) => d.format("%Y-%m-%d %H:%M").to_string(),
-        _ => String::new(),
-    }
-}
 
-fn fmt_mode(m: u32) -> String {
-    let mut s = String::new();
-    for shift in [6, 3, 0] {
-        let b = (m >> shift) & 7;
-        s.push(if b & 4 != 0 { 'r' } else { '-' });
-        s.push(if b & 2 != 0 { 'w' } else { '-' });
-        s.push(if b & 1 != 0 { 'x' } else { '-' });
-    }
-    format!("{s} ({:o})", m & 0o7777)
-}
 
 #[cfg(test)]
 mod tests {

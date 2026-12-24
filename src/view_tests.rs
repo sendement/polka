@@ -740,7 +740,7 @@ fn viewer(h: &mut Harness<'static, App>) {
     let dir = std::fs::canonicalize(std::env::var_os("POLKA_TEST_DIR").unwrap()).unwrap();
     let work = dir.join("view");
     std::fs::create_dir_all(&work).unwrap();
-    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/src/viewer/text.rs"), work.join("text.rs")).unwrap();
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/crates/core/src/textdoc.rs"), work.join("text.rs")).unwrap();
     std::fs::write(
         work.join("README.md"),
         "# Polka\n\nФайловый менеджер для **геймпада**, с [ссылкой](https://example.org) и [переходом](#установка).\n\n> [!NOTE]\n> Работает с *DualSense* и Xbox.\n\n![пример](a-red.png)\n\n## Возможности\n\n- [x] архивы\n- [ ] видео\n  1. вложенный\n  2. список\n\n| Кнопка | Действие |\n|:--|--:|\n| A | Открыть |\n| B | Назад |\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\n---\n\n## Установка\n\n- пункт\n- `код`\n",

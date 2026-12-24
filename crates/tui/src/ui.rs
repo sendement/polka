@@ -3,6 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use polka_core::i18n::tr;
+use polka_core::measure;
 use polka_core::util::human_size;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -14,6 +15,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::{App, Overlay};
 use crate::icons::Icons;
 use crate::pane::Pane;
+use crate::view::What;
 
 const ACCENT: Color = Color::Cyan;
 const CHOSEN: Color = Color::Yellow;
@@ -34,6 +36,17 @@ fn draw_all(f: &mut Frame, app: &mut App) {
     let jobs = app.jobs.len().min(3) as u16;
     let [tabs, body, jobs_area, status] = Layout::vertical([Constraint::Length(1), Constraint::Min(3), Constraint::Length(jobs), Constraint::Length(1)]).areas(f.area());
     draw_tabs(f, app, tabs);
+    if let Some(v) = &mut app.viewer {
+        // Instead of the panes and the tabs.
+        app.areas.tabs.clear();
+        f.render_widget(Clear, tabs);
+        let title = format!(" {} ", fit(&v.name, tabs.width.saturating_sub(2) as usize));
+        f.render_widget(Paragraph::new(title).style(Style::new().bg(ACCENT).fg(Color::Black)), tabs);
+        v.draw(f, &mut app.icons, body);
+        draw_jobs(f, app, jobs_area);
+        draw_status(f, app, status);
+        return draw_overlay(f, app);
+    }
     let panes: Vec<Rect> = if app.dual { Layout::horizontal([Constraint::Ratio(1, 2); 2]).split(body).to_vec() } else { vec![body] };
     app.areas.lists = [Rect::default(); 2];
     for (side, area) in panes.into_iter().enumerate() {
@@ -45,6 +58,10 @@ fn draw_all(f: &mut Frame, app: &mut App) {
     }
     draw_jobs(f, app, jobs_area);
     draw_status(f, app, status);
+    draw_overlay(f, app);
+}
+
+fn draw_overlay(f: &mut Frame, app: &mut App) {
     app.areas.menu = None;
     app.areas.over = None;
     match &app.overlay {
@@ -73,6 +90,36 @@ fn draw_all(f: &mut Frame, app: &mut App) {
             let block = Block::bordered().border_type(BorderType::Rounded).title(a.title.clone()).border_style(Style::new().fg(ACCENT));
             let text = Line::from(vec![Span::raw(a.text.clone()), Span::styled("▏", Style::new().fg(ACCENT))]);
             f.render_widget(Paragraph::new(text).block(block), r);
+            app.areas.over = Some(r);
+        }
+        Some(Overlay::Props(p)) => {
+            let mut rows = p.rows.clone();
+            // (After the name, type and place.)
+            let at = rows.len().min(3);
+            let mut live = vec![(tr("Size").to_string(), measure::size_text(&p.total, true))];
+            live.extend(measure::disk_text(&p.total).map(|d| (tr("On disk").to_string(), d)));
+            if p.inside {
+                live.push((tr("Contents").into(), measure::contents(&p.total)));
+            }
+            rows.splice(at..at, live);
+            let k = rows.iter().map(|r| r.0.width()).max().unwrap_or(0);
+            let v = rows.iter().map(|r| r.1.width()).max().unwrap_or(0).max(30);
+            let w = ((k + v + 6) as u16).min(f.area().width.saturating_sub(4));
+            let room = (w as usize).saturating_sub(k + 6).max(1);
+            let mut lines = Vec::new();
+            for (key, value) in rows {
+                // Long values (a path) go on in the next lines.
+                let chars: Vec<char> = value.chars().collect();
+                for (i, part) in chars.chunks(room).enumerate() {
+                    let key = if i == 0 { key.as_str() } else { "" };
+                    let pad = " ".repeat(k - key.width());
+                    lines.push(Line::from(vec![Span::styled(format!(" {key}{pad}  "), Style::new().fg(Color::DarkGray)), Span::raw(part.iter().collect::<String>())]));
+                }
+            }
+            let r = centered(f.area(), w, lines.len() as u16 + 2);
+            f.render_widget(Clear, r);
+            let block = Block::bordered().border_type(BorderType::Rounded).title(tr("Properties")).border_style(Style::new().fg(ACCENT));
+            f.render_widget(Paragraph::new(lines).block(block), r);
             app.areas.over = Some(r);
         }
         None => {}
@@ -307,20 +354,40 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let line = match &app.msg {
         Some((text, err, _)) => Line::from(text.clone()).style(if *err { Style::new().fg(Color::Red) } else { Style::new().fg(Color::Green) }),
         None => {
+            if let Some(v) = &app.viewer {
+                let keys = match v.what {
+                    What::Text(_) => [("/", tr("Find")), ("n N", tr("Next")), ("w", tr("Wrap lines")), ("o", tr("Open in another app")), ("Esc", tr("Close"))].to_vec(),
+                    What::Image(_) => [("← →", tr("Previous / next")), ("+ −", tr("Zoom")), ("o", tr("Open in another app")), ("Esc", tr("Close"))].to_vec(),
+                };
+                let line = status_line(&v.info(), &keys, area.width as usize);
+                return f.render_widget(Paragraph::new(line), area);
+            }
             let p = app.pane();
             let info = match p.current() {
                 Some(e) if !e.is_dir => format!("{} · {}", e.name, human_size(e.size)),
                 Some(e) => e.name.clone(),
                 None => String::new(),
             };
-            let hints = [("F2", tr("Rename")), ("F5", tr("Copy")), ("F6", tr("Moving")), ("F7", tr("New folder")), ("F8", tr("Move to trash")), ("F9", tr("Actions")), ("F10", tr("Menu"))]
-                .iter()
-                .map(|(k, w)| format!("{k} {w}"))
-                .collect::<Vec<_>>()
-                .join("  ");
-            let room = (area.width as usize).saturating_sub(hints.width() + 2);
-            Line::from(vec![Span::raw(fit(&info, room)), Span::raw(" ".repeat(room.saturating_sub(fit(&info, room).width()) + 2)), Span::styled(hints, Style::new().fg(Color::DarkGray))])
+            let keys = [("F2", tr("Rename")), ("F5", tr("Copy")), ("F6", tr("Moving")), ("F7", tr("New folder")), ("F8", tr("Move to trash")), ("F9", tr("Actions")), ("F10", tr("Menu"))];
+            status_line(&info, &keys, area.width as usize)
         }
     };
     f.render_widget(Paragraph::new(line), area);
+}
+
+/// What's there on the left, the keys on the right (as many as fit beside
+/// a good part of it).
+fn status_line(info: &str, keys: &[(&str, &str)], w: usize) -> Line<'static> {
+    let need = info.width().min(w / 2);
+    let mut hints = String::new();
+    for (k, word) in keys {
+        let more = format!("  {k} {word}");
+        if need + hints.width() + more.width() > w {
+            break;
+        }
+        hints += &more;
+    }
+    let info = fit(info, w.saturating_sub(hints.width()));
+    let gap = " ".repeat(w.saturating_sub(info.width() + hints.width()));
+    Line::from(vec![Span::raw(info), Span::raw(gap), Span::styled(hints, Style::new().fg(Color::DarkGray))])
 }

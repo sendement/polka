@@ -72,3 +72,29 @@ pub fn human_size(n: u64) -> String {
     }
     format!("{v:.1} {}", U[i])
 }
+
+pub fn fmt_time(t: i64) -> String {
+    use chrono::{Local, TimeZone};
+    match Local.timestamp_opt(t, 0) {
+        chrono::LocalResult::Single(d) => d.format("%Y-%m-%d %H:%M").to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn fmt_mode(m: u32) -> String {
+    let mut s = String::new();
+    for shift in [6, 3, 0] {
+        let b = (m >> shift) & 7;
+        s.push(if b & 4 != 0 { 'r' } else { '-' });
+        s.push(if b & 2 != 0 { 'w' } else { '-' });
+        s.push(if b & 1 != 0 { 'x' } else { '-' });
+    }
+    format!("{s} ({:o})", m & 0o7777)
+}
+
+/// The type of a file in words ("Folder", "image/png"), for the Properties.
+pub fn kind_name(e: &crate::vfs::Entry) -> String {
+    use crate::i18n::tr;
+    let kind = if e.is_dir { tr("Folder").to_string() } else { mime_guess::from_path(&e.name).first_raw().map(str::to_string).unwrap_or_else(|| tr("File").into()) };
+    if e.is_link { format!("{kind} ({})", tr("Link")) } else { kind }
+}

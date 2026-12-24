@@ -1,6 +1,7 @@
 //! 한국어.
 
 pub const T: &[(&str, &str)] = &[
+    ("There's no desktop here to open it in", "여기에는 열 수 있는 데스크톱이 없습니다"),
     ("Its disk isn't connected", "저장할 디스크가 연결되어 있지 않습니다"),
     ("Stopped: its disk isn't connected", "중지됨: 저장할 디스크가 연결되어 있지 않음"),
     ("Not enough space on the disk", "디스크 공간이 부족합니다"),

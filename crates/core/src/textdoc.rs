@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::syntax::{self, Span};
+use crate::syntax::{self, Span};
 
 /// Bigger files are shown cut off at this size.
 pub const MAX_BYTES: u64 = 16 * 1024 * 1024;

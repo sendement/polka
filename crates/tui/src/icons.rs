@@ -11,7 +11,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-use crate::art::{self, MCell, Palette, Pic, Tile};
+use crate::art::{self, MCell, Oct, Palette, Pic, Tile};
 use crate::vt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,12 +26,24 @@ pub enum Mode {
     Console,
 }
 
+/// A picture over many cells, turned into what the terminal takes.
+pub enum Ready {
+    /// For kitty (empty once sent) or Sixel.
+    Escapes(Vec<u8>),
+    Mosaic(Vec<Vec<MCell>>),
+    Console(Vec<Vec<Oct>>, Palette),
+}
+
 /// The console's font being made up.
 pub struct Tty {
     pub console: Option<vt::Console>,
     pub text: vt::Font,
     pub slots: vt::Slots,
+    /// The icons' colours, the ones wanted now (a big picture has its own),
+    /// and those the console has.
     pub palette: Palette,
+    want: Palette,
+    set: Option<Palette>,
 }
 
 type Key = (PathBuf, u16, u16);
@@ -64,6 +76,11 @@ pub struct Icons {
     out: Vec<u8>,
     /// No room was left in the console's font.
     full: bool,
+    /// The big picture the terminal has, and if this frame shows one.
+    big: Option<u64>,
+    big_now: bool,
+    /// The console got other colours: what it has drawn keeps the old ones.
+    recoloured: bool,
 }
 
 /// How many pictures are kept before starting over.
@@ -92,6 +109,9 @@ impl Icons {
             shown: None,
             out: Vec::new(),
             full: false,
+            big: None,
+            big_now: false,
+            recoloured: false,
         }
     }
 
@@ -103,10 +123,7 @@ impl Icons {
         let common = [("folder", 6.0), ("text-x-generic", 1.0), ("image-x-generic", 1.0), ("audio-x-generic", 1.0), ("video-x-generic", 1.0), ("package-x-generic", 1.0), ("application-pdf", 1.0), ("text-html", 1.0), ("application-x-executable", 1.0)];
         let pics: Vec<(Pic, f32)> = common.iter().filter_map(|(n, w)| Some((Pic::load(&self.find(&[n])?, 48, 48, 1.0)?, *w))).collect();
         let palette = art::palette_for(&pics);
-        for (i, c) in palette.iter().enumerate() {
-            self.out.extend_from_slice(format!("\x1b]P{i:x}{:02x}{:02x}{:02x}", c[0], c[1], c[2]).as_bytes());
-        }
-        self.tty = Some(Tty { console, slots: vt::Slots::new(&text), text, palette });
+        self.tty = Some(Tty { console, slots: vt::Slots::new(&text), text, palette, want: palette, set: None });
     }
 
     /// Small icons in rows of a list make sense (a mosaic of 2×1
@@ -212,12 +229,7 @@ impl Icons {
                     }
                 };
                 let Some(id) = id else { return false };
-                let style = Style::new().fg(Color::Rgb((id >> 16) as u8, (id >> 8) as u8, id as u8));
-                for y in 0..r.height {
-                    for x in 0..r.width {
-                        buf[(r.x + x, r.y + y)].set_symbol(&art::kitty_cell(y, x)).set_style(style);
-                    }
-                }
+                kitty_cells(buf, r, id);
                 true
             }
             Mode::Sixel => {
@@ -259,16 +271,7 @@ impl Icons {
         let stretch = (self.cell.0 as f32 / art::CW as f32) / (self.cell.1 as f32 / art::CH as f32);
         let cells = self.mosaics.entry(key).or_insert_with_key(|k| Pic::load(&k.0, w, h, stretch).map(|p| art::mosaic(&p)));
         let Some(cells) = cells else { return false };
-        let color = |c: Option<[u8; 3]>| match c {
-            None => Color::Reset,
-            Some(c) if truecolor => Color::Rgb(c[0], c[1], c[2]),
-            Some(c) => Color::Indexed(art::to_256(c)),
-        };
-        for (y, row) in cells.iter().enumerate() {
-            for (x, c) in row.iter().enumerate() {
-                buf[(r.x + x as u16, r.y + y as u16)].set_char(c.ch).set_style(Style::new().fg(color(c.fg)).bg(color(c.bg)));
-            }
-        }
+        put_mosaic(buf, r, cells, truecolor);
         true
     }
 
@@ -276,11 +279,18 @@ impl Icons {
     pub fn begin(&mut self) {
         self.placed.clear();
         self.full = false;
+        self.big_now = false;
+        if let Some(t) = &mut self.tty {
+            t.want = t.palette;
+        }
     }
 
     /// The frame is in `buf`. True: it has to be drawn once more (the
     /// console's font was full, icons gone from the screen left it).
     pub fn end(&mut self, buf: &mut Buffer, over: Option<Rect>) -> bool {
+        if !self.big_now {
+            self.drop_big();
+        }
         if let Some(r) = over {
             // A menu lies over them.
             self.placed.retain(|p| !p.0.intersects(r));
@@ -314,17 +324,93 @@ impl Icons {
                 }
             }
         }
+        if let Some(t) = self.tty.as_mut().filter(|t| t.set != Some(t.want)) {
+            for (i, c) in t.want.iter().enumerate() {
+                self.out.extend_from_slice(format!("\x1b]P{i:x}{:02x}{:02x}{:02x}", c[0], c[1], c[2]).as_bytes());
+            }
+            // (The first time nothing is drawn yet.)
+            self.recoloured |= t.set.is_some();
+            t.set = Some(t.want);
+        }
         std::mem::take(&mut self.out)
     }
 
+    /// kitty's number for the big picture `n` (icons have others).
+    pub fn big_id(n: u64) -> u32 {
+        0x40_0000 + (n & 0xF_FFFF) as u32
+    }
+
+    fn big_key(n: u64, r: Rect) -> Key {
+        (PathBuf::from(format!("big:{n}")), r.width, r.height)
+    }
+
+    /// The big picture is gone from the screen: from the terminal too.
+    fn drop_big(&mut self) {
+        let Some(n) = self.big.take() else { return };
+        if self.mode == Mode::Kitty {
+            self.out.extend_from_slice(format!("\x1b_Ga=d,d=I,i={},q=2\x1b\\", Self::big_id(n)).as_bytes());
+        }
+        let name = Self::big_key(n, Rect::ZERO).0;
+        self.sixels.retain(|k, _| k.0 != name);
+    }
+
+    /// A picture made for `r`, the `n`th of all.
+    pub fn draw_big(&mut self, buf: &mut Buffer, r: Rect, n: u64, what: &mut Ready) {
+        let new = self.big != Some(n);
+        self.big_now = true;
+        match what {
+            Ready::Escapes(e) if self.mode == Mode::Kitty => {
+                if new {
+                    let gone = self.big.take();
+                    self.out.append(e);
+                    if let Some(g) = gone {
+                        self.out.extend_from_slice(format!("\x1b_Ga=d,d=I,i={},q=2\x1b\\", Self::big_id(g)).as_bytes());
+                    }
+                }
+                kitty_cells(buf, r, Self::big_id(n));
+            }
+            Ready::Escapes(e) if self.mode == Mode::Sixel => {
+                let key = Self::big_key(n, r);
+                if new {
+                    self.drop_big();
+                    self.sixels.insert(key.clone(), Some(std::mem::take(e)));
+                }
+                self.placed.push((r, key.0));
+            }
+            Ready::Mosaic(cells) => put_mosaic(buf, r, cells, self.mode == Mode::Mosaic { truecolor: true }),
+            Ready::Console(cells, palette) => {
+                let Some(tty) = &mut self.tty else { return };
+                tty.want = *palette;
+                let mut used: Vec<u8> = cells.iter().flatten().map(|c| c.parts).collect();
+                used.sort_unstable();
+                used.dedup();
+                let shapes: Vec<Vec<u8>> = used.iter().map(|p| art::oct_shape(*p, self.cell.0 as usize, self.cell.1 as usize)).collect();
+                match tty.slots.place(&shapes.iter().collect::<Vec<_>>()) {
+                    None => self.full = true,
+                    Some(chars) => {
+                        for (y, row) in cells.iter().enumerate() {
+                            for (x, c) in row.iter().enumerate() {
+                                let ch = chars[used.binary_search(&c.parts).unwrap()];
+                                buf[(r.x + x as u16, r.y + y as u16)].set_char(ch).set_style(Style::new().fg(Color::Indexed(c.fg)).bg(Color::Indexed(c.bg)));
+                            }
+                        }
+                    }
+                }
+            }
+            Ready::Escapes(_) => {}
+        }
+        self.big = Some(n);
+    }
+
     /// Sixel pictures aren't characters: the terminal is cleared and all of
-    /// it drawn again when they move.
+    /// it drawn again when they move. So is the console in other colours.
     pub fn moved(&self) -> bool {
-        self.mode == Mode::Sixel && self.shown.as_ref() != Some(&self.placed)
+        self.recoloured || self.mode == Mode::Sixel && self.shown.as_ref() != Some(&self.placed)
     }
 
     /// The pictures to put over the frame just drawn.
     pub fn after(&mut self) -> Vec<u8> {
+        self.recoloured = false;
         let mut out = Vec::new();
         for (r, file) in &self.placed {
             if let Some(Some(s)) = self.sixels.get(&(file.clone(), r.width, r.height)) {
@@ -359,11 +445,36 @@ impl Icons {
         if let Some(Tty { console: Some(c), .. }) = &mut self.tty {
             c.restore();
         }
-        self.forget()
+        self.drop_big();
+        let mut out = std::mem::take(&mut self.out);
+        out.extend(self.forget());
+        out
     }
 
     /// kitty's pictures deleted, each by its number.
     fn forget(&mut self) -> Vec<u8> {
         self.sent.drain().filter_map(|(_, id)| id).flat_map(|id| format!("\x1b_Ga=d,d=I,i={id},q=2\x1b\\").into_bytes()).collect()
+    }
+}
+
+fn kitty_cells(buf: &mut Buffer, r: Rect, id: u32) {
+    let style = Style::new().fg(Color::Rgb((id >> 16) as u8, (id >> 8) as u8, id as u8));
+    for y in 0..r.height {
+        for x in 0..r.width {
+            buf[(r.x + x, r.y + y)].set_symbol(&art::kitty_cell(y, x)).set_style(style);
+        }
+    }
+}
+
+fn put_mosaic(buf: &mut Buffer, r: Rect, cells: &[Vec<MCell>], truecolor: bool) {
+    let color = |c: Option<[u8; 3]>| match c {
+        None => Color::Reset,
+        Some(c) if truecolor => Color::Rgb(c[0], c[1], c[2]),
+        Some(c) => Color::Indexed(art::to_256(c)),
+    };
+    for (y, row) in cells.iter().enumerate() {
+        for (x, c) in row.iter().enumerate() {
+            buf[(r.x + x as u16, r.y + y as u16)].set_char(c.ch).set_style(Style::new().fg(color(c.fg)).bg(color(c.bg)));
+        }
     }
 }

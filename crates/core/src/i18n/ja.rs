@@ -1,6 +1,7 @@
 //! 日本語.
 
 pub const T: &[(&str, &str)] = &[
+    ("There's no desktop here to open it in", "ここには開くためのデスクトップがありません"),
     ("Its disk isn't connected", "保存先のディスクが接続されていません"),
     ("Stopped: its disk isn't connected", "停止中: 保存先のディスクが接続されていません"),
     ("Not enough space on the disk", "ディスクの空き容量が足りません"),

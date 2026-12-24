@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use polka_core::i18n::tr;
 use polka_core::input::{Action, Input};
+use polka_core::measure::{self, Measure};
 use polka_core::ops::{self, Conflict, Job, Op};
 use polka_core::vfs::{self, Location};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -13,6 +14,7 @@ use ratatui::layout::{Position, Rect};
 
 use crate::icons::{Icons, Mode};
 use crate::pane::Pane;
+use crate::view::{self, Out, Viewer, What};
 
 /// What the app is told.
 pub enum Ev {
@@ -25,6 +27,11 @@ pub enum Ev {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     Open,
+    /// In the program the desktop has for it.
+    OpenOutside,
+    ViewText,
+    Properties,
+    Find,
     Copy,
     Cut,
     Paste,
@@ -67,9 +74,19 @@ pub struct Ask {
 pub enum AskFor {
     Rename(String),
     NewFolder,
+    Find,
+}
+
+/// Facts about the chosen, and what is being counted.
+pub struct Props {
+    pub rows: Vec<(String, String)>,
+    pub total: Arc<Measure>,
+    /// Its contents are counted too.
+    pub inside: bool,
 }
 
 pub enum Overlay {
+    Props(Props),
     Menu(Menu),
     Ask(Ask),
 }
@@ -118,9 +135,12 @@ pub struct App {
     pub clip: Option<(Vec<Location>, bool)>,
     pub jobs: Vec<Arc<Job>>,
     pub overlay: Option<Overlay>,
+    pub viewer: Option<Viewer>,
     /// Said lately: (text, an error).
     pub msg: Option<(String, bool, Instant)>,
     pub quit: bool,
+    /// Other programs' windows can be shown.
+    pub desktop: bool,
     pub band: Option<Band>,
     pub areas: Areas,
     last_click: Option<(Instant, usize, usize)>,
@@ -145,8 +165,10 @@ impl App {
             clip: None,
             jobs: Vec::new(),
             overlay: None,
+            viewer: None,
             msg: None,
             quit: false,
+            desktop: true,
             band: None,
             areas: Areas::default(),
             last_click: None,
@@ -227,11 +249,15 @@ impl App {
             }
             return;
         }
+        if self.viewer.is_some() && self.overlay.is_none() {
+            return self.viewer_key(k);
+        }
         let a = match k.code {
             KeyCode::Up | KeyCode::Char('k') if !ctrl => Some(Action::Up),
             KeyCode::Down | KeyCode::Char('j') if !ctrl => Some(Action::Down),
             KeyCode::Left => Some(Action::Left),
             KeyCode::Right => Some(Action::Right),
+            KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => None,
             KeyCode::Enter => Some(Action::Accept),
             KeyCode::Backspace | KeyCode::Esc => Some(Action::Back),
             KeyCode::Char(' ') | KeyCode::Insert => Some(Action::Select),
@@ -249,10 +275,13 @@ impl App {
                 }
                 return;
             }
+            (KeyCode::Enter, _) => Cmd::Properties,
             (KeyCode::PageUp, true) => return self.step_tab(-1),
             (KeyCode::PageDown, true) => return self.step_tab(1),
             (KeyCode::PageUp, false) => return self.page(-1),
             (KeyCode::PageDown, false) => return self.page(1),
+            (KeyCode::Char('i'), false) => Cmd::Properties,
+            (KeyCode::Char('o'), false) => Cmd::OpenOutside,
             (KeyCode::Char('c'), true) => Cmd::Copy,
             (KeyCode::Char('x'), true) => Cmd::Cut,
             (KeyCode::Char('v'), true) => Cmd::Paste,
@@ -299,9 +328,22 @@ impl App {
             }
             return;
         }
-        if self.overlay.is_some() {
-            if a == Action::Back {
+        if let Some(o) = &self.overlay {
+            if a == Action::Back || (a == Action::Accept && matches!(o, Overlay::Props(_))) {
                 self.overlay = None;
+            }
+            return;
+        }
+        if let Some(v) = &mut self.viewer {
+            match v.action(a) {
+                Out::Stay => {}
+                Out::Close => self.viewer = None,
+                Out::Moved(name) => {
+                    let p = self.pane_mut();
+                    if let Some(i) = p.entries.iter().position(|e| e.name == name) {
+                        p.cursor = i;
+                    }
+                }
             }
             return;
         }
@@ -361,6 +403,39 @@ impl App {
         }
     }
 
+    /// Keys while a file is shown.
+    fn viewer_key(&mut self, k: KeyEvent) {
+        let Some(v) = &mut self.viewer else { return };
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        match (&mut v.what, k.code) {
+            (_, KeyCode::Char('q') | KeyCode::Esc | KeyCode::Backspace) => self.viewer = None,
+            (_, KeyCode::Char('i')) => self.run(Cmd::Properties),
+            (_, KeyCode::Char('o')) => self.run(Cmd::OpenOutside),
+            (What::Text(_), KeyCode::Char('/') | KeyCode::F(7)) => self.run(Cmd::Find),
+            (What::Text(_), KeyCode::Char('f')) if ctrl => self.run(Cmd::Find),
+            (What::Text(t), KeyCode::Char('n')) => t.next(1),
+            (What::Text(t), KeyCode::Char('N')) => t.next(-1),
+            (What::Text(t), KeyCode::Char('w')) => t.wrap = !t.wrap,
+            (What::Image(_), KeyCode::Char(' ')) => self.action(Action::NextTab),
+            (What::Image(v), KeyCode::Char('+' | '=')) => v.zoom_by(1.25),
+            (What::Image(v), KeyCode::Char('-')) => v.zoom_by(0.8),
+            (What::Image(_), KeyCode::Char('0')) => self.action(Action::Home),
+            (What::Image(_), KeyCode::Char('1')) => self.action(Action::Accept),
+            (What::Image(_), KeyCode::PageUp) => self.action(Action::PrevTab),
+            (What::Image(_), KeyCode::PageDown) => self.action(Action::NextTab),
+            (_, KeyCode::PageUp) => self.action(Action::LeftTrigger),
+            (_, KeyCode::PageDown | KeyCode::Char(' ')) => self.action(Action::RightTrigger),
+            (_, KeyCode::Up | KeyCode::Char('k')) => self.action(Action::Up),
+            (_, KeyCode::Down | KeyCode::Char('j')) => self.action(Action::Down),
+            (_, KeyCode::Left) => self.action(Action::Left),
+            (_, KeyCode::Right) => self.action(Action::Right),
+            (_, KeyCode::Home) => self.action(Action::Home),
+            (_, KeyCode::End) => self.action(Action::End),
+            (_, KeyCode::Enter) => self.action(Action::Accept),
+            _ => {}
+        }
+    }
+
     fn page(&mut self, d: isize) {
         let rows = self.pane().rows.max(2) as isize - 1;
         let cols = self.pane().cols as isize;
@@ -399,6 +474,20 @@ impl App {
             return;
         }
         if self.overlay.is_some() {
+            if matches!(self.overlay, Some(Overlay::Props(_))) && matches!(m.kind, MouseEventKind::Down(_)) {
+                self.overlay = None;
+            }
+            return;
+        }
+        if let Some(v) = &mut self.viewer {
+            match (&mut v.what, m.kind) {
+                (What::Text(t), MouseEventKind::ScrollUp) => t.wheel(-3),
+                (What::Text(t), MouseEventKind::ScrollDown) => t.wheel(3),
+                (What::Image(v), MouseEventKind::ScrollUp) => v.zoom_by(1.25),
+                (What::Image(v), MouseEventKind::ScrollDown) => v.zoom_by(0.8),
+                (_, MouseEventKind::Down(MouseButton::Right)) => self.viewer = None,
+                _ => {}
+            }
             return;
         }
         let side = (0..2).find(|&s| (s == 0 || self.dual) && self.areas.lists[s].contains(at));
@@ -502,6 +591,10 @@ impl App {
         let mut items: Vec<(String, Cmd)> = Vec::new();
         if any {
             items.push((tr("Open").into(), Cmd::Open));
+            if p.current().is_some_and(|e| !e.is_dir) {
+                items.push((tr("View as text").into(), Cmd::ViewText));
+                items.push((tr("Open in another app").into(), Cmd::OpenOutside));
+            }
             items.push((tr("Copy").into(), Cmd::Copy));
             items.push((tr("Cut").into(), Cmd::Cut));
         }
@@ -517,6 +610,9 @@ impl App {
             items.push((tr("Delete permanently").into(), Cmd::Delete));
         }
         items.push((tr("Select all").into(), Cmd::SelectAll));
+        if any {
+            items.push((tr("Properties").into(), Cmd::Properties));
+        }
         let title = match p.targets().as_slice() {
             [one] => one.name.clone(),
             [] => p.loc.title(),
@@ -544,6 +640,22 @@ impl App {
         let hidden = self.hidden;
         match cmd {
             Cmd::Open => self.open(),
+            Cmd::OpenOutside => {
+                if let Some(p) = self.current_file() {
+                    self.launch(&p);
+                }
+            }
+            Cmd::ViewText => {
+                if let Some(p) = self.current_file() {
+                    self.view(view::Kind::Text, &p);
+                }
+            }
+            Cmd::Properties => self.properties(),
+            Cmd::Find => {
+                if let Some(Viewer { what: What::Text(t), .. }) = &self.viewer {
+                    self.overlay = Some(Overlay::Ask(Ask { title: tr("Find").into(), text: t.query.clone(), for_: AskFor::Find }));
+                }
+            }
             Cmd::Copy | Cmd::Cut => {
                 let items = self.pane().target_locs();
                 if items.is_empty() {
@@ -681,6 +793,20 @@ impl App {
         }
     }
 
+    /// The file under the cursor on the disk (out of its archive).
+    fn current_file(&mut self) -> Option<std::path::PathBuf> {
+        let p = self.pane();
+        let e = p.current().filter(|e| !e.is_dir)?;
+        let r = match &p.loc {
+            Location::Archive { archive, inner } => {
+                let inner = if inner.is_empty() { e.name.clone() } else { format!("{inner}/{}", e.name) };
+                vfs::extract_to_temp(archive, &inner)
+            }
+            loc => return loc.entry_path(&e.name),
+        };
+        r.map_err(|e| self.say(e.to_string(), true)).ok()
+    }
+
     fn open(&mut self) {
         let hidden = self.hidden;
         let Some(e) = self.pane().current().cloned() else { return };
@@ -688,30 +814,76 @@ impl App {
         if e.is_dir {
             return self.pane_mut().go(loc.join(&e.name), None, hidden);
         }
-        let path = match &loc {
-            Location::Archive { archive, inner } => {
-                let inner = if inner.is_empty() { e.name.clone() } else { format!("{inner}/{}", e.name) };
-                match vfs::extract_to_temp(archive, &inner) {
-                    Ok(p) => p,
-                    Err(err) => return self.say(err.to_string(), true),
-                }
-            }
-            _ => match loc.entry_path(&e.name) {
-                Some(p) => p,
-                None => return,
-            },
-        };
+        let Some(path) = self.current_file() else { return };
         // Archives open as folders.
         if vfs::is_archive_name(&e.name) && loc.local_path().is_some() {
             return self.pane_mut().go(vfs::archive_loc(path), None, hidden);
         }
-        if let Err(err) = polka_core::launch::open(&path) {
+        match view::kind(&path, &e.name) {
+            Some(k) => self.view(k, &path),
+            None => self.launch(&path),
+        }
+    }
+
+    fn view(&mut self, kind: view::Kind, path: &std::path::Path) {
+        let p = self.pane();
+        let Some(name) = p.current().map(|e| e.name.clone()) else { return };
+        // The folder's other pictures (not an archive's: they're packed).
+        let others = if kind == view::Kind::Image && !p.loc.is_archive() { p.entries.iter().filter(|e| !e.is_dir && polka_core::picture::is_image(&e.name)).filter_map(|e| p.loc.entry_path(&e.name)).collect() } else { Vec::new() };
+        match Viewer::open(kind, path, name, others, self.wake.clone()) {
+            Ok(v) => self.viewer = Some(v),
+            Err(e) => self.say(e.to_string(), true),
+        }
+    }
+
+    fn launch(&mut self, path: &std::path::Path) {
+        // In a bare console there's no window for it to come up in.
+        if !self.desktop {
+            return self.say(tr("There's no desktop here to open it in"), true);
+        }
+        if let Err(err) = polka_core::launch::open(path) {
             self.say(err, true);
         }
     }
 
+    fn properties(&mut self) {
+        use polka_core::util::{fmt_mode, fmt_time, kind_name};
+        let p = self.pane();
+        let targets = p.targets();
+        let mut rows: Vec<(String, String)> = Vec::new();
+        match targets.as_slice() {
+            [] => return,
+            [e] => {
+                rows.push((tr("Name").into(), e.name.clone()));
+                rows.push((tr("Type").into(), kind_name(e)));
+                rows.push((tr("Location").into(), p.loc.display()));
+                rows.extend(e.mtime.map(|t| (tr("Modified").into(), fmt_time(t))));
+                rows.push((tr("Permissions").into(), fmt_mode(e.mode)));
+                rows.extend(p.loc.entry_path(&e.name).and_then(|f| std::fs::read_link(f).ok()).map(|to| ("→".into(), to.display().to_string())));
+            }
+            many => {
+                rows.push((tr("selected").into(), many.len().to_string()));
+                rows.push((tr("Location").into(), p.loc.display()));
+            }
+        }
+        let inside = targets.len() > 1 || targets[0].is_dir;
+        let what = targets.iter().map(|e| (measure::Target { path: p.loc.entry_path(&e.name), loc: Some(p.loc.join(&e.name)), size: e.size, is_dir: e.is_dir }, Arc::new(Measure::default()))).collect();
+        let total = Arc::new(Measure::default());
+        let w = self.wake.clone();
+        measure::measure(what, total.clone(), move || w());
+        self.overlay = Some(Overlay::Props(Props { rows, total, inside }));
+    }
+
     fn answer(&mut self) {
         let Some(Overlay::Ask(a)) = self.overlay.take() else { return };
+        if a.for_ == AskFor::Find {
+            if let Some(Viewer { what: What::Text(t), .. }) = &mut self.viewer {
+                if !t.find(&a.text) {
+                    self.say(tr("No matches"), true);
+                }
+            }
+            return;
+        }
         let name = a.text.trim().to_string();
         if name.is_empty() || name.contains('/') {
             return self.say(tr("Type a file name"), true);
@@ -725,6 +897,7 @@ impl App {
                 }
                 std::fs::rename(dir.join(old), dir.join(&name))
             }
+            AskFor::Find => return,
             AskFor::NewFolder => std::fs::create_dir(dir.join(&name)),
         };
         match r {
