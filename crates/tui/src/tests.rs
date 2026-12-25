@@ -222,6 +222,44 @@ fn new_folder_and_rename() {
     assert_eq!(h.cursor_name(), "new.txt");
 }
 
+/// Ctrl+Insert and Shift+Insert; a terminal that keeps Shift+Insert sends
+/// its text, which is never taken for keys.
+#[test]
+fn copy_and_paste_with_insert() {
+    let mut h = H::new("insert", &["a.txt", "one/x", "two/x"]);
+    let at = |h: &mut H, name: &str| {
+        h.press(KeyCode::Home);
+        for _ in 0..5 {
+            if h.cursor_name() == name {
+                return;
+            }
+            h.press(KeyCode::Down);
+        }
+        panic!("no {name}");
+    };
+    at(&mut h, "a.txt");
+    h.key(KeyCode::Insert, KeyModifiers::CONTROL);
+    at(&mut h, "one");
+    h.press(KeyCode::Enter);
+    h.key(KeyCode::Insert, KeyModifiers::SHIFT);
+    h.settle();
+    assert!(h.dir.join("one/a.txt").exists());
+    h.press(KeyCode::Backspace);
+    at(&mut h, "two");
+    h.press(KeyCode::Enter);
+    h.app.handle(Ev::Term(Event::Paste("q /some/text".into())));
+    h.settle();
+    assert!(!h.app.quit);
+    assert!(h.dir.join("two/a.txt").exists());
+    // A name being typed takes the text.
+    h.press(KeyCode::F(7));
+    let Some(Overlay::Ask(a)) = &mut h.app.overlay else { panic!("no name asked") };
+    a.text.clear();
+    h.app.handle(Ev::Term(Event::Paste("new\nname\n".into())));
+    let Some(Overlay::Ask(a)) = &h.app.overlay else { panic!("closed") };
+    assert_eq!(a.text, "new name");
+}
+
 #[test]
 fn copy_and_paste_with_progress_and_a_clash() {
     let mut h = H::new("copy", &["a.txt", "b.txt", "dst/a.txt"]);

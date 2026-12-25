@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, select, tick, unbounded};
 use polka_core::vfs::Location;
-use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture};
+use ratatui::crossterm::event::{self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode};
 use ratatui::crossterm::execute;
 
 use app::{App, Ev, Prefs};
@@ -194,9 +194,10 @@ fn main() -> std::io::Result<()> {
             }
         });
     }
-    let _ = execute!(std::io::stdout(), EnableMouseCapture);
+    // (Pasted text comes whole, not as keys pressed: a "q" in it would quit.)
+    let _ = execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut term, &mut app, &rx, &wake_rx)));
-    let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste, DisableMouseCapture);
     if View::of(&app) != kept {
         View::of(&app).save();
     }
@@ -222,7 +223,12 @@ fn stop_signals() {
 
 fn spawn_terminal_reader(tx: Sender<Ev>) {
     std::thread::spawn(move || {
-        while let Ok(e) = event::read() {
+        while let Ok(mut e) = event::read() {
+            if let Event::Key(k) = &mut e {
+                if matches!(k.code, KeyCode::Insert | KeyCode::Delete) && k.modifiers.is_empty() {
+                    k.modifiers = vt::held();
+                }
+            }
             if tx.send(Ev::Term(e)).is_err() {
                 break;
             }

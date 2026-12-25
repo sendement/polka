@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 
+use ratatui::crossterm::event::KeyModifiers;
+
 /// Characters of the font that stay text.
 pub const TEXT: usize = 236;
 const ALL: usize = 512;
@@ -237,6 +239,19 @@ const KDFONTOP: libc::c_ulong = 0x4B72;
 const GIO_UNIMAP: libc::c_ulong = 0x4B66;
 const PIO_UNIMAP: libc::c_ulong = 0x4B67;
 const PIO_UNIMAPCLR: libc::c_ulong = 0x4B68;
+
+/// The modifiers held in the Linux console, which sends Insert and Delete
+/// the same with them as without. Nothing in a terminal emulator.
+pub fn held() -> KeyModifiers {
+    const TIOCLINUX: libc::c_ulong = 0x541C;
+    // (6: which modifiers are down, written over the question.)
+    let mut b = 6u8;
+    // SAFETY: the kernel reads and writes this one byte.
+    if unsafe { libc::ioctl(1, TIOCLINUX as _, &mut b) } != 0 {
+        return KeyModifiers::NONE;
+    }
+    [(1, KeyModifiers::SHIFT), (4, KeyModifiers::CONTROL), (8, KeyModifiers::ALT)].into_iter().filter(|(bit, _)| b & bit != 0).map(|(_, m)| m).collect()
+}
 
 /// The console this runs on, with the font it had.
 pub struct Console {

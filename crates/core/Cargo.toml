@@ -1,6 +1,6 @@
 [package]
 name = "polka-core"
-version = "0.71.0"
+version = "0.72.0"
 edition = "2024"
 license = "MIT"
 description = "What the windowed and the terminal Polka share"

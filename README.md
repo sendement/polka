@@ -142,7 +142,7 @@ scrollback, start folder.
 | Mark part of the command, then erase it | □ / X held + ← → (↑ ↓: to the line's start / end), then □ / X tap | — |
 | Esc | ○ / B tap | Esc (on release) |
 | Leave for the sidebar (shells keep running) | ○ / B held | Esc held |
-| Menu: type a command, interrupt, copy, paste, launch htop/btop/… | △ / Y tap | Ctrl+C, Ctrl+Shift+C / V |
+| Menu: type a command, interrupt, copy, paste, launch htop/btop/… | △ / Y tap | Ctrl+C, Ctrl+Shift+C / V, Ctrl / Shift+Insert |
 | Command history | △ / Y held | Ctrl+Shift+H |
 | Quick keys for what's running (vim, nano, htop, mc, less, lazygit, tmux…) | Create / View tap | Ctrl+Shift+K |
 | Saved commands | Create / View held | — |
@@ -160,7 +160,7 @@ shell runs on the host (`flatpak-spawn` and `script`), with resizes, Ctrl+C and 
 rename, new folder, trash and delete with progress, chosen with Space, Ctrl+A or a frame pulled
 with the mouse. Keys as in other two-pane file managers (F2 rename, F5 copy and F6 move into the
 other pane, F7 new folder, F8 trash, Shift+Del delete, F3 one or two panes, Tab the other pane,
-Ctrl+T / Ctrl+W tabs, `.` hidden files, q quit); the gamepad works as in the window.
+Ctrl+C / X / V or Ctrl+Insert / Shift+Insert copy, cut and paste, Ctrl+T / Ctrl+W tabs, `.` hidden files, q quit); the gamepad works as in the window.
 
 `v` (or F4) switches between a list and tiles with big icons, `+` and `-` change their size. The
 icons are your icon theme's, with the theme and folder colour chosen in the window, shown the best
@@ -244,7 +244,8 @@ The result stays in its tab while you browse and can be measured again in place.
 | L3 | Collapse sidebar | Ctrl+B |
 | — | History back / forward | Alt+← → |
 
-The usual keys of other file managers work too: Ctrl+C / X / V copy, cut and paste files, Ctrl+A
+The usual keys of other file managers work too: Ctrl+C / X / V copy, cut and paste files
+(Ctrl+Insert and Shift+Insert copy and paste as well, in text and in the terminal too), Ctrl+A
 selects all, F2 renames, Delete moves to the trash (Shift+Delete deletes for good), Ctrl+Shift+N
 makes a folder, Ctrl+T / Ctrl+W open and close tabs (Ctrl+Shift+T brings the last closed one back),
 Ctrl+L goes to a path, Ctrl+H shows hidden files, F5 / Ctrl+R refresh, Alt+Home goes home,

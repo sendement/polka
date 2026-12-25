@@ -84,6 +84,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
         raw.events.append(&mut self.dnd_inject);
+        self.insert_keys(&mut raw.events);
         // X11 has the files only at the drop (and no position): the panel.
         if !raw.dropped_files.is_empty() && self.overlay.is_none() {
             let files: Vec<std::path::PathBuf> = raw.dropped_files.drain(..).map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect();
@@ -238,6 +239,30 @@ impl App {
 
     // ------------------------------------------------------------ keyboard
 
+    /// Ctrl+Insert and Shift+Insert, the older copy and paste: egui makes
+    /// clipboard events of them on Windows only. Turned here, before anyone
+    /// reads the keys, they work wherever Ctrl+C and Ctrl+V do. In the
+    /// terminal a copy event is Ctrl+C: there Ctrl+Insert stays a key.
+    pub(crate) fn insert_keys(&mut self, events: &mut [egui::Event]) {
+        let live = matches!(&self.overlay, Some(Overlay::Osk(k)) if k.live());
+        for e in events {
+            let egui::Event::Key { key: Key::Insert, pressed: true, modifiers: m, .. } = *e else { continue };
+            if m.alt || m.ctrl == m.shift {
+                continue;
+            }
+            if m.shift {
+                *e = egui::Event::Paste(self.clipboard_text().unwrap_or_default().replace("\r\n", "\n"));
+            } else if !live && !self.term_has_keys() {
+                *e = egui::Event::Copy;
+            }
+        }
+    }
+
+    /// The keys go to a terminal's shell.
+    fn term_has_keys(&self) -> bool {
+        self.overlay.is_none() && (self.term_window.is_some() || (self.focus == Focus::Panes && self.term_shown()))
+    }
+
     fn keyboard(&mut self, ctx: &egui::Context) {
         // The mouse's back / forward buttons.
         let (back, fwd) = ctx.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
@@ -280,7 +305,7 @@ impl App {
         if self.overlay.is_none() && self.focus == Focus::Panes && self.video_shown() {
             events = self.video_keyboard(events);
         }
-        if self.overlay.is_none() && (self.term_window.is_some() || (self.focus == Focus::Panes && self.term_shown())) {
+        if self.term_has_keys() {
             events = self.terminal_keyboard(events);
         } else if self.esc_down {
             // Esc held left the terminal: until it's let go it does nothing
@@ -3710,7 +3735,7 @@ fn draw_help(ui: &mut Ui, pad: PadKind, scroll: Option<f32>) -> bool {
         (&[], tr("Select all"), "Ctrl+A"),
         (&[Action::Actions], tr("Actions"), "Shift+F10"),
         (&[Action::Menu], tr("Menu"), "F10"),
-        (&[], tr("Copy / cut / paste"), "Ctrl+C / X / V"),
+        (&[], tr("Copy / cut / paste"), "Ctrl+C / X / V\nCtrl / Shift+Insert"),
         (&[Action::Actions], tr("Rename"), "F2"),
         (&[Action::Actions], tr("Move to trash"), "Delete"),
         (&[Action::Actions], tr("Delete permanently"), "Shift+Delete"),

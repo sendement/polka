@@ -495,6 +495,14 @@ impl App {
         }
         let mut rest = Vec::new();
         let mods = self.ctx.input(|i| i.modifiers);
+        // Ctrl+Insert copies, as Ctrl+Shift+C (before a key pressed takes
+        // the mark off).
+        let copy = |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::Insert, pressed: true, modifiers: m, .. } if m.ctrl && !m.shift && !m.alt);
+        let mut events = events;
+        if events.iter().any(copy) {
+            events.retain(|e| !copy(e));
+            self.run(Cmd::TermCopy);
+        }
         if events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Key { pressed: true, .. } | egui::Event::Paste(_))) {
             self.unmark();
         }

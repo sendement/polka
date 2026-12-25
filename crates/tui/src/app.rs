@@ -247,6 +247,7 @@ impl App {
         match ev {
             Ev::Term(Event::Key(k)) if k.kind != KeyEventKind::Release => self.key(k),
             Ev::Term(Event::Mouse(m)) => self.mouse(m),
+            Ev::Term(Event::Paste(s)) => self.pasted(&s),
             Ev::Pad(Input::Press(a) | Input::StickPress(a)) => self.action(a),
             Ev::Term(Event::Resize(..)) => self.icons.resized(crate::probe::cell()),
             Ev::Tick => self.tick(),
@@ -291,7 +292,23 @@ impl App {
 
     // ------------------------------------------------------------ input
 
-    fn key(&mut self, k: KeyEvent) {
+    /// Text from the terminal's own paste (Shift+Insert, Ctrl+Shift+V): into
+    /// a line being typed; in the panes it's the files' paste, as most
+    /// terminals keep Shift+Insert to themselves.
+    fn pasted(&mut self, s: &str) {
+        if let Some(Overlay::Ask(a)) = &mut self.overlay {
+            a.text.extend(s.trim().chars().map(|c| if c.is_control() { ' ' } else { c }));
+        } else if self.overlay.is_none() && self.viewer.is_none() && !self.torrents.shown {
+            self.run(Cmd::Paste);
+        }
+    }
+
+    fn key(&mut self, mut k: KeyEvent) {
+        // The older copy and paste.
+        if k.code == KeyCode::Insert && matches!(k.modifiers, KeyModifiers::CONTROL | KeyModifiers::SHIFT) {
+            k.code = KeyCode::Char(if k.modifiers == KeyModifiers::CONTROL { 'c' } else { 'v' });
+            k.modifiers = KeyModifiers::CONTROL;
+        }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(Overlay::Ask(a)) = &mut self.overlay {
             match k.code {

@@ -2620,6 +2620,17 @@ fn terminal(h: &mut Harness<'static, App>) {
     h.state_mut().run(Cmd::TermPaste);
     hold(h, Action::Accept);
     term_wait(h, "pasted-text", 2);
+    // Ctrl+Insert copies what's marked (it isn't Ctrl+C), Shift+Insert pastes.
+    h.state_mut().run(Cmd::TermSelect);
+    press(h, &[Action::Up, Action::Home, Action::Select, Action::End]);
+    h.state_mut().text_clip = None;
+    insert(h, egui::Modifiers::CTRL);
+    assert_eq!(h.state().text_clip.as_deref().map(str::trim), Some("pasted-text"));
+    press(h, &[Action::Back]);
+    h.state_mut().text_clip = Some("echo by-insert".into());
+    insert(h, egui::Modifiers::SHIFT);
+    hold(h, Action::Accept);
+    term_wait(h, "by-insert", 2);
     // Colours and box drawing.
     h.state_mut().run(Cmd::TermRun("printf '\\e[31mred \\e[1;32mbold-green \\e[44m blue-bg \\e[0m\\n┌──┬──┐\\n│ab│cd│\\n└──┴──┘\\n▁▂▃▄▅▆▇█ ⣿⡇⠁\\n'".into()));
     term_wait(h, "blue-bg", 2);
@@ -5872,6 +5883,16 @@ fn phone_screens() {
     }
 }
 
+/// Insert with a modifier, through what the window does to its events.
+fn insert(h: &mut Harness<'static, App>, m: egui::Modifiers) {
+    let mut ev = vec![egui::Event::Key { key: egui::Key::Insert, physical_key: None, pressed: true, repeat: false, modifiers: m }];
+    h.state_mut().insert_keys(&mut ev);
+    for e in ev {
+        h.event(e);
+    }
+    h.step();
+}
+
 /// The keyboard as on other file managers: Ctrl+C / Ctrl+V (they come as
 /// clipboard events), Ctrl+← → through the tabs, Ctrl+Shift+T bringing a
 /// closed one back; Esc held leaving the terminal (a tap stays in it);
@@ -5909,6 +5930,16 @@ fn hotkey_screens() {
     h.step();
     wait_jobs(&mut h);
     assert!(dir.join("into/doc.txt").exists(), "Ctrl+V pasted nothing");
+    // The same with Ctrl+Insert and Shift+Insert.
+    std::fs::create_dir_all(dir.join("into2")).unwrap();
+    h.state_mut().clip = None;
+    insert(&mut h, Modifiers::CTRL);
+    assert!(h.state().clip.is_some(), "Ctrl+Insert copied nothing");
+    h.state_mut().pane_mut().navigate(Location::Local(dir.join("into2")), None, &cfg);
+    insert(&mut h, Modifiers::SHIFT);
+    wait_jobs(&mut h);
+    assert!(dir.join("into2/doc.txt").exists(), "Shift+Insert pasted nothing");
+    h.state_mut().pane_mut().navigate(Location::Local(dir.join("into")), None, &cfg);
     // Tabs: two more, Ctrl+← →, closed and back.
     h.state_mut().run(Cmd::NewTab);
     h.state_mut().run(Cmd::NewTab);
@@ -8556,7 +8587,8 @@ fn editor_paste_menu_screens() {
     settle(&mut h);
     assert_eq!(h.state().tab, editor);
     assert!(h.state().focus == Focus::Panes, "the editor's tab didn't take the keys");
-    h.event(Event::Paste("B".into()));
+    h.state_mut().text_clip = Some("B".into());
+    insert(&mut h, Modifiers::SHIFT);
     settle(&mut h);
     assert_eq!(text(&h), "ABhello world", "pasted elsewhere");
     // Nothing from the system's clipboard: what was copied here.
