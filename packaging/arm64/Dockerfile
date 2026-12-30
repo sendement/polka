@@ -1,6 +1,7 @@
-# Cross-compiling Polka for 64-bit ARM (aarch64) from an x86_64 machine.
-# Debian bookworm: its glibc (2.36) is old enough that the binaries also run
-# on Raspberry Pi OS, Ubuntu 24.04 and the like, not only on rolling distros.
+# Cross-compiling Polka for 64-bit ARM (aarch64) from an x86_64 machine;
+# packaging/arm64/build.sh builds and runs it, and .devcontainer/ uses it too.
+# Debian bookworm: the binaries need glibc 2.35, so they also run on
+# Raspberry Pi OS, Ubuntu 22.04 and the like, not only on rolling distros.
 # The arm64 libraries come in through Debian's multiarch; the x86_64 ones are
 # there too, so a native build and `cargo test` work in here as well.
 FROM debian:bookworm

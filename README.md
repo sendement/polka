@@ -511,16 +511,19 @@ entry and icon).
 
 ### 64-bit ARM
 
-`.devcontainer/` is a Debian bookworm container that cross-compiles for aarch64 from an x86_64
-machine (and builds natively too). In VS Code, "Reopen in Container", then
-`tools/build-arm64.sh`, which leaves `dist/polka-<version>-aarch64.tar.gz`. Without VS Code:
+From an x86_64 machine with Docker or Podman:
 
 ```sh
-docker build -t polka-dev .devcontainer
-docker run --rm -v "$PWD:/src" -v polka-target:/src/target -w /src polka-dev tools/build-arm64.sh
+packaging/arm64/build.sh
 ```
 
-`cargo test --target aarch64-unknown-linux-gnu` in the container runs the tests under qemu.
+leaves `dist/polka-<version>-aarch64.tar.gz`. The cross toolchain and the ARM libraries come in a
+Debian bookworm image (`packaging/arm64/Dockerfile`, built on first use); nothing is installed on
+the host. On an ARM machine itself, `cargo build --release` (or the PKGBUILD on Arch Linux ARM)
+works as on x86_64.
+
+The same image is a dev container (`.devcontainer/`); in it, `packaging/arm64/build.sh` builds
+directly and `cargo test --target aarch64-unknown-linux-gnu` runs the tests under qemu.
 
 Video playback and thumbnails need `ffmpeg` (or `ffmpegthumbnailer` for thumbnails); so does
 music in formats Symphonia can't decode.
