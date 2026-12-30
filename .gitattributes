@@ -1,0 +1,3 @@
+# Run inside Linux (the dev container) even from a Windows checkout.
+*.sh text eol=lf
+Dockerfile text eol=lf

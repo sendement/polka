@@ -102,13 +102,19 @@ impl Way {
         }
     }
 
-    /// Its file among a release's.
+    /// Its file among a release's, for this machine's processor.
     fn fits(self, name: &str) -> bool {
-        match self {
-            Way::Flatpak => name.ends_with(".flatpak"),
-            Way::Pacman => name.ends_with(".pkg.tar.zst"),
-            Way::Manual => false,
-        }
+        self.fits_on(name, std::env::consts::ARCH)
+    }
+
+    /// `polka-0.72.0-1-x86_64.pkg.tar.zst`, `polka-0.72.0-aarch64.flatpak`.
+    fn fits_on(self, name: &str, arch: &str) -> bool {
+        let ext = match self {
+            Way::Flatpak => ".flatpak",
+            Way::Pacman => ".pkg.tar.zst",
+            Way::Manual => return false,
+        };
+        name.strip_suffix(ext).and_then(|n| n.strip_suffix(arch)).is_some_and(|n| n.ends_with('-'))
     }
 }
 
@@ -645,20 +651,25 @@ mod tests {
         assert_eq!(parse_version("v0.43.2"), Some((0, 43, 2)));
         assert_eq!(parse_version("0.44"), None);
         assert_eq!(parse_version("v1.2.3.4"), None);
-        let json = r#"[
+        let json = &r#"[
             {"tag_name": "v0.42.0", "draft": false, "prerelease": false, "published_at": "2026-10-26T12:00:00Z", "body": "- a", "html_url": "u",
              "assets": [{"name": "PKGBUILD", "browser_download_url": "x", "size": 1},
                         {"name": "polka-0.42.0-1-x86_64.pkg.tar.zst", "browser_download_url": "p", "size": 5},
                         {"name": "polka-0.42.0-x86_64.flatpak", "browser_download_url": "f", "size": 9}]},
             {"tag_name": "v0.43.0", "draft": false, "prerelease": false, "published_at": "2026-10-26T13:00:00Z", "body": "", "html_url": "u", "assets": []},
             {"tag_name": "v0.50.0", "draft": true, "prerelease": false, "published_at": "", "body": "", "html_url": "u", "assets": []}
-        ]"#;
+        ]"#.replace("x86_64", std::env::consts::ARCH);
         let l = parse(json, Way::Flatpak).unwrap();
         assert_eq!(l.iter().map(|r| r.version).collect::<Vec<_>>(), vec![(0, 43, 0), (0, 42, 0)]);
         assert_eq!(l[1].asset.as_ref().map(|a| a.url.as_str()), Some("f"));
         assert_eq!(l[1].date, "2026-10-26");
         assert!(l[0].asset.is_none());
         assert_eq!(parse(json, Way::Pacman).unwrap()[1].asset.as_ref().map(|a| a.size), Some(5));
+        // Only this processor's file.
+        assert!(Way::Pacman.fits_on("polka-0.42.0-1-aarch64.pkg.tar.zst", "aarch64"));
+        assert!(!Way::Pacman.fits_on("polka-0.42.0-1-aarch64.pkg.tar.zst", "x86_64"));
+        assert!(!Way::Flatpak.fits_on("polka-0.42.0-x86_64.flatpak", "aarch64"));
+        assert!(!Way::Pacman.fits_on("polka-0.42.0-aarch64.tar.gz", "aarch64"));
         assert_eq!(parse_commits(r#"[{"version": "0.44.0", "commit": "abc"}, {"version": "x", "commit": "y"}]"#), vec![((0, 44, 0), "abc".to_string())]);
         // GitHub's refusal comes as an object with a message.
         assert_eq!(parse(r#"{"message": "API rate limit exceeded"}"#, Way::Flatpak), Err("API rate limit exceeded".into()));

@@ -1,0 +1,16 @@
+// Polka's build environment: native x86_64 and cross-compiled aarch64.
+// `tools/build-arm64.sh` in here makes dist/polka-<version>-aarch64.tar.gz.
+{
+  "name": "Polka (x86_64 + aarch64)",
+  "build": { "dockerfile": "Dockerfile" },
+  "mounts": [
+    // Kept off the host's file system: much faster from Windows and macOS.
+    "source=polka-target,target=${containerWorkspaceFolder}/target,type=volume",
+    "source=polka-cargo-registry,target=/usr/local/cargo/registry,type=volume"
+  ],
+  "customizations": {
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer", "tamasfe.even-better-toml"]
+    }
+  }
+}

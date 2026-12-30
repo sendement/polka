@@ -6668,7 +6668,7 @@ fn versions_screens() {
         (now, "2026-10-27T10:00:00Z", "- Versions and updates", false),
         ((0, 40, 0), "2026-10-25T10:00:00Z", "- Steam screenshots\n- Recordings", false),
     ] {
-        let name = format!("polka-{}-x86_64.flatpak", shown(v));
+        let name = format!("polka-{}-{}.flatpak", shown(v), std::env::consts::ARCH);
         let body = format!("bundle {}", shown(v));
         std::fs::write(base.join(&name), &body).unwrap();
         releases.push(serde_json::json!({
@@ -6679,7 +6679,7 @@ fn versions_screens() {
             "body": notes,
             "html_url": format!("https://github.com/sendement/polka/releases/tag/v{}", shown(v)),
             "assets": [
-                {"name": format!("polka-{}-1-x86_64.pkg.tar.zst", shown(v)), "browser_download_url": "file:///nonexistent", "size": 1},
+                {"name": format!("polka-{}-1-{}.pkg.tar.zst", shown(v), std::env::consts::ARCH), "browser_download_url": "file:///nonexistent", "size": 1},
                 {"name": name, "browser_download_url": format!("file://{}", base.join(&name).display()), "size": body.len()},
             ],
         }));
@@ -6748,7 +6748,7 @@ fn versions_screens() {
     }
     assert!(h.state().term_window.is_some(), "no install window");
     assert!(h.state().term_window_title.contains("0.40.0"), "{}", h.state().term_window_title);
-    let file = crate::vfs::temp_root().join("updates/polka-0.40.0-x86_64.flatpak");
+    let file = crate::vfs::temp_root().join(format!("updates/polka-0.40.0-{}.flatpak", std::env::consts::ARCH));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "bundle 0.40.0");
     for _ in 0..200 {
         if said.exists() {
@@ -6781,7 +6781,7 @@ fn versions_screens() {
     }
     let args = std::fs::read_to_string(&said).unwrap_or_default();
     assert!(args.starts_with("update --") && args.trim_end().ends_with("io.github.sendement.Polka") && !args.contains("--commit"), "{args}");
-    assert!(!crate::vfs::temp_root().join(format!("updates/polka-{}-x86_64.flatpak", shown(newer))).exists(), "downloaded anyway");
+    assert!(!crate::vfs::temp_root().join(format!("updates/polka-{}-{}.flatpak", shown(newer), std::env::consts::ARCH)).exists(), "downloaded anyway");
     unsafe {
         std::env::set_var("PATH", path);
         std::env::remove_var("POLKA_RELEASES_URL");

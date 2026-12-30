@@ -433,7 +433,11 @@ settings open.
 From the [releases](https://github.com/sendement/polka/releases):
 
 - Arch Linux and derivatives: `sudo pacman -U polka-<version>-1-x86_64.pkg.tar.zst`, or build the
-  attached `PKGBUILD` with `makepkg -si`
+  attached `PKGBUILD` with `makepkg -si` (also on Arch Linux ARM)
+- 64-bit ARM (Raspberry Pi OS, Asahi, and other aarch64 distributions with glibc 2.35 or newer):
+  `polka-<version>-aarch64.tar.gz` unpacks to `usr/`, e.g.
+  `sudo tar -xzf polka-<version>-aarch64.tar.gz --strip-components=1 -C /`. It needs libarchive,
+  zstd, xz, libudev and ALSA (all usually there already).
 - Anywhere with Flatpak, Steam Deck included, from Polka's own repository (updates come with
   `flatpak update` or Discover as releases come out; the runtime comes from Flathub):
 
@@ -504,6 +508,20 @@ The repository is a Cargo workspace: the window at the root (`src/`), what both 
 
 Arch package: `makepkg -si` in `packaging/arch` builds the tagged release (both programs, desktop
 entry and icon).
+
+### 64-bit ARM
+
+`.devcontainer/` is a Debian bookworm container that cross-compiles for aarch64 from an x86_64
+machine (and builds natively too). In VS Code, "Reopen in Container", then
+`tools/build-arm64.sh`, which leaves `dist/polka-<version>-aarch64.tar.gz`. Without VS Code:
+
+```sh
+docker build -t polka-dev .devcontainer
+docker run --rm -v "$PWD:/src" -v polka-target:/src/target -w /src polka-dev tools/build-arm64.sh
+```
+
+`cargo test --target aarch64-unknown-linux-gnu` in the container runs the tests under qemu.
+
 Video playback and thumbnails need `ffmpeg` (or `ffmpegthumbnailer` for thumbnails); so does
 music in formats Symphonia can't decode.
 
