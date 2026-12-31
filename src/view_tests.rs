@@ -3495,7 +3495,8 @@ fn add_to_steam(h: &mut Harness<'static, App>) {
     let apps = base.join("apps");
     let _ = std::fs::remove_dir_all(&apps);
     std::fs::create_dir_all(&apps).unwrap();
-    std::fs::copy(std::env::var("HOME").unwrap() + "/Games/sh/Townfall.exe", apps.join("Townfall.exe")).unwrap();
+    let exe = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"))).expect("an .exe with an icon in POLKA_TEST_DIR");
+    std::fs::copy(exe, apps.join("Townfall.exe")).unwrap();
     std::fs::write(apps.join("tool.desktop"), "[Desktop Entry]\nType=Application\nName=Tool Thing\nExec=/usr/bin/tool --flag %U\nIcon=utilities-terminal\n").unwrap();
     unsafe {
         std::env::set_var("POLKA_STEAM_ROOT", &root);
