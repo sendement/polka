@@ -522,9 +522,6 @@ Debian bookworm image (`packaging/arm64/Dockerfile`, built on first use); nothin
 the host. On an ARM machine itself, `cargo build --release` (or the PKGBUILD on Arch Linux ARM)
 works as on x86_64.
 
-The same image is a dev container (`.devcontainer/`); in it, `packaging/arm64/build.sh` builds
-directly and `cargo test --target aarch64-unknown-linux-gnu` runs the tests under qemu.
-
 Video playback and thumbnails need `ffmpeg` (or `ffmpegthumbnailer` for thumbnails); so does
 music in formats Symphonia can't decode.
 

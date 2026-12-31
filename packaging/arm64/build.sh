@@ -8,7 +8,7 @@
 # Needs Docker or Podman, nothing else: the cross toolchain and the arm64
 # libraries live in the image beside this script, built on first use, and
 # the build's own files stay in a volume (not in target/). Where an aarch64
-# cross setup is already at hand (the dev container, or your own), it builds
+# cross setup is already at hand (inside this image, or your own), it builds
 # directly.
 set -eu
 cd "$(dirname "$0")/../.."
