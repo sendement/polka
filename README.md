@@ -435,7 +435,11 @@ settings open.
 From the [releases](https://github.com/sendement/polka/releases):
 
 - Arch Linux and derivatives: `sudo pacman -U polka-<version>-1-x86_64.pkg.tar.zst`, or build the
-  attached `PKGBUILD` with `makepkg -si`
+  attached `PKGBUILD` with `makepkg -si` (also on Arch Linux ARM)
+- 64-bit ARM (Raspberry Pi OS, Asahi, and other aarch64 distributions with glibc 2.35 or newer):
+  `polka-<version>-aarch64.tar.gz` unpacks to `usr/`, e.g.
+  `sudo tar -xzf polka-<version>-aarch64.tar.gz --strip-components=1 -C /`. It needs libarchive,
+  zstd, xz, libudev and ALSA (all usually there already).
 - Anywhere with Flatpak, Steam Deck included, from Polka's own repository (updates come with
   `flatpak update` or Discover as releases come out; the runtime comes from Flathub):
 
@@ -506,6 +510,20 @@ The repository is a Cargo workspace: the window at the root (`src/`), what both 
 
 Arch package: `makepkg -si` in `packaging/arch` builds the tagged release (both programs, desktop
 entry and icon).
+
+### 64-bit ARM
+
+From an x86_64 machine with Docker or Podman:
+
+```sh
+packaging/arm64/build.sh
+```
+
+leaves `dist/polka-<version>-aarch64.tar.gz`. The cross toolchain and the ARM libraries come in a
+Debian bookworm image (`packaging/arm64/Dockerfile`, built on first use); nothing is installed on
+the host. On an ARM machine itself, `cargo build --release` (or the PKGBUILD on Arch Linux ARM)
+works as on x86_64.
+
 Video playback and thumbnails need `ffmpeg` (or `ffmpegthumbnailer` for thumbnails); so does
 music in formats Symphonia can't decode.
 
