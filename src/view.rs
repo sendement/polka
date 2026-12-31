@@ -5053,11 +5053,18 @@ fn draw_settings(ui: &mut Ui, st: &mut crate::app::Settings, cfg: &Config, icons
                                         ev = Some(SettingsEvent::Toggle(row::T_FOLDER));
                                     }
                                 }
-                                SItem::Row(r @ (row::T_DOWN | row::T_UP)) => {
-                                    // Speed limits, ◀ ▶ through them.
-                                    let (label, kib, salt) = if r == row::T_DOWN { (tr("Download speed limit"), cfg.torrent.down, "t-down") } else { (tr("Upload speed limit"), cfg.torrent.up, "t-up") };
+                                SItem::Row(r @ (row::T_DOWN | row::T_UP | row::T_ONCE | row::T_CONN)) => {
+                                    // Limits, ◀ ▶ through them.
+                                    use crate::torrents::limit_name;
+                                    let t = &cfg.torrent;
+                                    let (label, shown, salt) = match r {
+                                        row::T_DOWN => (tr("Download speed limit"), limit_name(t.down), "t-down"),
+                                        row::T_UP => (tr("Upload speed limit"), limit_name(t.up), "t-up"),
+                                        row::T_ONCE => (tr("Torrents at a time"), if t.at_once == 0 { limit_name(0) } else { t.at_once.to_string() }, "t-once"),
+                                        _ => (tr("Connections per torrent"), t.connections.to_string(), "t-conn"),
+                                    };
                                     let (rect, resp) = settings_row(ui, 44.0, st.row == r, salt);
-                                    let left = row_value(ui, rect, &format!("◀ {} ▶", crate::torrents::limit_name(kib)), v.strong_text_color());
+                                    let left = row_value(ui, rect, &format!("◀ {shown} ▶"), v.strong_text_color());
                                     row_label(ui, rect, label, &label_font, v.text_color(), left - 8.0);
                                     if resp.clicked() {
                                         ev = Some(SettingsEvent::Step(r, 1.0));

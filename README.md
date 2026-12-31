@@ -176,6 +176,7 @@ Torrents (`t`, or F10 → Torrents) are the window's own list and settings: a `.
 the panes or a magnet link (`m` on the page, or as the program's argument) asks which files and
 where to, Enter pauses and resumes, F9 has the rest. One Polka downloads at a time: a second one,
 window or terminal, says so and takes over once the first is closed.
+How many work at a time and how many connections each may have is set in the window.
 
 F10 → Settings chooses the language, the icon theme and the colour of folders for the terminal; left at
 "Default" they are the window's.

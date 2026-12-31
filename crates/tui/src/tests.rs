@@ -43,7 +43,7 @@ impl H {
         let mut app = App::new(Location::Local(dir.clone()), Arc::new(|| {}));
         app.window.language = Some("en".into());
         // (Never the user's own torrents, nor the internet.)
-        let set = polka_core::torrents::Settings { folder: dir.join("dl"), down: 0, up: 0, seed: false, data: dir.join(".data"), local_only: true, peers: Vec::new() };
+        let set = polka_core::torrents::Settings { folder: dir.join("dl"), down: 0, up: 0, at_once: 0, connections: 40, seed: false, data: dir.join(".data"), local_only: true, peers: Vec::new() };
         app.torrents.set = set;
         // The other pane starts in a folder of the test's own too.
         app.tabs[0].panes[1].go(Location::Local(dir.clone()), None, false);

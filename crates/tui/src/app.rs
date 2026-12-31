@@ -63,6 +63,7 @@ pub enum Cmd {
     Torrents,
     TorrentMagnet,
     TorrentToggle,
+    TorrentPause,
     TorrentReveal,
     TorrentRemove(usize, bool),
 }
@@ -783,7 +784,7 @@ impl App {
                     self.view(view::Kind::Text, &p);
                 }
             }
-            Cmd::Torrents | Cmd::TorrentMagnet | Cmd::TorrentToggle | Cmd::TorrentReveal | Cmd::TorrentRemove(..) => self.torrents_cmd(cmd),
+            Cmd::Torrents | Cmd::TorrentMagnet | Cmd::TorrentToggle | Cmd::TorrentPause | Cmd::TorrentReveal | Cmd::TorrentRemove(..) => self.torrents_cmd(cmd),
             Cmd::Settings(at) => self.settings(at),
             Cmd::Choose(p) => self.choose(p),
             Cmd::Set(p, v) => {

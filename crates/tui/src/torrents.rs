@@ -139,7 +139,10 @@ impl App {
         let mut title = tr("Torrents").to_string();
         if let Some(t) = now.get(self.torrents.cursor) {
             title = fit(&t.name, 50);
-            items.push((if t.stopped() { tr("Resume") } else { tr("Pause") }.into(), Cmd::TorrentToggle));
+            items.push((t.button().into(), Cmd::TorrentToggle));
+            if t.state == State::Queued {
+                items.push((tr("Pause").into(), Cmd::TorrentPause));
+            }
             items.push((tr("Show in folder").into(), Cmd::TorrentReveal));
             items.push((tr("Remove from the list").into(), Cmd::TorrentRemove(t.id, false)));
             // (Its disk away: its files can't be reached.)
@@ -167,6 +170,11 @@ impl App {
             Cmd::TorrentToggle => {
                 if let (Some(t), Some(e)) = (here, &self.torrents.engine) {
                     e.toggle(t);
+                }
+            }
+            Cmd::TorrentPause => {
+                if let (Some(t), Some(e)) = (here, &self.torrents.engine) {
+                    e.pause(t.id);
                 }
             }
             Cmd::TorrentReveal => {
@@ -355,7 +363,7 @@ pub fn draw(f: &mut Frame, app: &mut App, head: Rect, area: Rect) {
         let colour = match it.state {
             State::Error(_) | State::Away => Color::Red,
             _ if it.finished() => Color::Green,
-            State::Paused => Color::DarkGray,
+            State::Paused | State::Queued => Color::DarkGray,
             _ => ACCENT,
         };
         lines.push(Line::from(vec![

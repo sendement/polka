@@ -58,6 +58,10 @@ pub struct TorrentPrefs {
     /// KiB a second (0: no limit).
     pub down: u32,
     pub up: u32,
+    /// Torrents working at a time (0: all of them); the others wait.
+    pub at_once: u32,
+    /// Connections a torrent may have, those being made counted too.
+    pub connections: u32,
     /// Go on sharing what's downloaded.
     pub seed: bool,
     /// Torrents left unfinished go on as Polka starts.
@@ -66,7 +70,7 @@ pub struct TorrentPrefs {
 
 impl Default for TorrentPrefs {
     fn default() -> Self {
-        TorrentPrefs { enabled: true, folder: None, down: 0, up: 0, seed: true, autostart: true }
+        TorrentPrefs { enabled: true, folder: None, down: 0, up: 0, at_once: 3, connections: 40, seed: true, autostart: true }
     }
 }
 
@@ -83,6 +87,8 @@ impl TorrentPrefs {
             folder: self.folder(),
             down: self.down,
             up: self.up,
+            at_once: self.at_once,
+            connections: self.connections,
             seed: self.seed,
             // (Tests: their own place, no internet.)
             data: env("POLKA_TORRENT_DATA").map_or_else(data_dir, PathBuf::from),
@@ -100,6 +106,10 @@ pub struct Settings {
     /// KiB a second (0: as fast as it goes).
     pub down: u32,
     pub up: u32,
+    /// Torrents working at a time (0: all).
+    pub at_once: u32,
+    /// Connections of each.
+    pub connections: u32,
     /// Go on sharing what's downloaded.
     pub seed: bool,
     /// Where the torrents are remembered between starts.
@@ -122,6 +132,8 @@ pub enum State {
     /// Done, not shared.
     Done,
     Paused,
+    /// Not done, and waiting till fewer others work (`Settings::at_once`).
+    Queued,
     Error(String),
     /// Its folder isn't there (its disk not plugged in): kept aside,
     /// stopped, till it is.
@@ -166,7 +178,16 @@ impl Item {
 
     /// Resumed by the button, not paused.
     pub fn stopped(&self) -> bool {
-        matches!(self.state, State::Paused | State::Done | State::Error(_) | State::Away)
+        matches!(self.state, State::Paused | State::Queued | State::Done | State::Error(_) | State::Away)
+    }
+
+    /// What the button does, in words.
+    pub fn button(&self) -> &'static str {
+        match self.state {
+            State::Queued => tr("Start now"),
+            _ if self.stopped() => tr("Resume"),
+            _ => tr("Pause"),
+        }
     }
 
     pub fn finished(&self) -> bool {
@@ -229,7 +250,8 @@ enum Req {
     Peek(u64, Source),
     Add { bytes: Vec<u8>, folder: PathBuf, only: Option<Vec<usize>> },
     Pause(usize),
-    Resume(usize),
+    /// (By hand: ahead of the others.)
+    Resume(usize, bool),
     Remove(usize, bool),
     /// Its files moved: on from `folder` (paused still, or not).
     Relocate(usize, PathBuf, bool),
@@ -298,7 +320,7 @@ impl Engine {
     }
 
     pub fn resume(&self, id: usize) {
-        let _ = self.tx.send(Req::Resume(id));
+        let _ = self.tx.send(Req::Resume(id, true));
     }
 
     /// Paused, or on again.
@@ -370,7 +392,7 @@ impl Engine {
     pub fn moves_over(&mut self) {
         for (id, paused) in std::mem::take(&mut self.moving) {
             if !paused {
-                self.resume(id);
+                let _ = self.tx.send(Req::Resume(id, false));
             }
         }
     }
@@ -426,7 +448,6 @@ fn take(data: &Path) -> Option<Option<std::fs::File>> {
 }
 
 async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, wake: impl Fn() + Send + 'static) {
-    use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions, SessionPersistenceConfig};
     let _ = std::fs::create_dir_all(&set.data);
     let _ = std::fs::create_dir_all(&set.folder);
     // Held till the end; waited for while another Polka has it.
@@ -452,20 +473,31 @@ async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, w
                         wake();
                     }
                     // (Nothing's listed.)
-                    Req::Pause(_) | Req::Resume(_) | Req::Remove(..) | Req::Relocate(..) => {}
+                    Req::Pause(_) | Req::Resume(..) | Req::Remove(..) | Req::Relocate(..) => {}
                 }
             }
         }
     };
     snap.lock().unwrap().busy = false;
+    while let Some(s) = session(set, &rx, &snap, &wake).await {
+        set = s;
+    }
+}
+
+/// One session, till it's stopped, or to be started anew with the settings
+/// returned (the connections a torrent may have are fixed as it's made).
+async fn session(mut set: Settings, rx: &Receiver<Req>, snap: &Arc<Mutex<Snapshot>>, wake: &(impl Fn() + Send + 'static)) -> Option<Settings> {
+    use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions, SessionPersistenceConfig};
     let mut away = set_aside(&set.data);
-    let away_items = |away: &[Away]| away.iter().enumerate().map(|(k, a)| away_item(&set.data, k, a)).collect::<Vec<_>>();
+    let data = set.data.clone();
+    let away_items = |away: &[Away]| away.iter().enumerate().map(|(k, a)| away_item(&data, k, a)).collect::<Vec<_>>();
     let mut shown_away = away_items(&away);
     let mut opts = SessionOptions {
         fastresume: true,
         persistence: Some(SessionPersistenceConfig::Json { folder: Some(set.data.clone()) }),
         ratelimits: librqbit::limits::LimitsConfig { download_bps: limit(set.down), upload_bps: limit(set.up) },
         listen: Some(librqbit::ListenerOptions { enable_upnp_port_forwarding: !set.local_only, ..Default::default() }),
+        peer_limit: Some(set.connections.clamp(5, 1000) as usize),
         client_name_and_version: Some(format!("Polka {}", env!("CARGO_PKG_VERSION"))),
         ..Default::default()
     };
@@ -479,18 +511,29 @@ async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, w
         Ok(s) => s,
         Err(e) => {
             snap.lock().unwrap().error = Some(format!("{e:#}"));
-            return wake();
+            wake();
+            return None;
         }
     };
     snap.lock().unwrap().ready = true;
     wake();
-    let mut seed = set.seed;
     let peers = set.peers.clone();
     // Done downloading before: (said, stopped for not seeding).
     let mut was_done: HashMap<usize, bool> = HashMap::new();
     let mut first = true;
-    // Back from aside: not news when found done.
-    let mut back: std::collections::HashSet<usize> = Default::default();
+    // There at the start, or back from aside: not news when found done.
+    let mut back: std::collections::HashSet<usize> = session.with_torrents(|it| it.map(|(id, _)| id).collect());
+    // Stopped till it's their turn (by hash: they're remembered), and those
+    // started by hand, which go first.
+    let mut waiting = load_waiting(&set.data);
+    let mut by_hand: Vec<usize> = Vec::new();
+    let hash = |id: usize| session.get(id.into()).map(|h| h.info_hash().as_string());
+    // Put on the list paused, and their files being checked: started before
+    // that's over, the session would leave them stopped for good.
+    let mut checked: std::collections::HashSet<usize> = session.with_torrents(|it| it.filter(|(_, h)| h.is_paused()).map(|(id, _)| id).collect());
+    // Held by what's being looked at: it needs this session.
+    let at_work = Arc::new(());
+    let mut anew: Option<std::time::Instant> = None;
     let mut ticks = 0u32;
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let mut last_items: Vec<Item> = Vec::new();
@@ -502,8 +545,9 @@ async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, w
             match r {
                 Req::Stop => stop = true,
                 Req::Peek(id, src) => {
-                    let (s, snap) = (session.clone(), snap.clone());
+                    let (s, snap, at_work) = (session.clone(), snap.clone(), at_work.clone());
                     tokio::spawn(async move {
+                        let _at_work = at_work;
                         let add = match &src {
                             Source::File(p) => match std::fs::read(p) {
                                 Ok(b) => AddTorrent::from_bytes(b),
@@ -537,42 +581,59 @@ async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, w
                         }
                     });
                 }
+                // (One after another: the session gives two added at once the
+                // same number, and one of them is lost.)
                 Req::Add { bytes, folder, only } => {
-                    let (s, snap) = (session.clone(), snap.clone());
                     let initial_peers = (!peers.is_empty()).then(|| peers.clone());
-                    tokio::spawn(async move {
-                        let opts = AddTorrentOptions { output_folder: Some(folder.to_string_lossy().into_owned()), only_files: only, overwrite: true, initial_peers, ..Default::default() };
-                        if let Err(e) = s.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await {
-                            snap.lock().unwrap().failed.push(format!("{e:#}"));
+                    let opts = AddTorrentOptions { output_folder: Some(folder.to_string_lossy().into_owned()), only_files: only, overwrite: true, paused: true, initial_peers, ..Default::default() };
+                    // (Waiting for its turn at first, which may be at once.)
+                    match session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await {
+                        Ok(AddTorrentResponse::Added(id, h)) => {
+                            checked.insert(id);
+                            waiting.insert(h.info_hash().as_string());
+                            save_waiting(&set.data, &waiting);
                         }
-                    });
+                        Ok(_) => {}
+                        Err(e) => snap.lock().unwrap().failed.push(format!("{e:#}")),
+                    }
                 }
                 // (Set aside: nothing running to pause or move on.)
                 Req::Pause(id) | Req::Relocate(id, ..) if id >= AWAY => {}
                 Req::Pause(id) => {
-                    if let Some(h) = session.get(id.into()) {
+                    by_hand.retain(|h| *h != id);
+                    if hash(id).is_some_and(|h| waiting.remove(&h)) {
+                        save_waiting(&set.data, &waiting);
+                    }
+                    if let Some(h) = session.get(id.into()).filter(|h| !h.is_paused()) {
                         let _ = session.pause(&h).await;
                     }
                 }
-                Req::Resume(id) if id >= AWAY => {
+                Req::Resume(id, _) if id >= AWAY => {
                     let Some(a) = away.get(id - AWAY).cloned() else { continue };
                     // Its disk here, the folder alone gone: downloaded anew.
                     if !a.folder.exists() && !a.folder.parent().is_some_and(Path::exists) {
                         snap.lock().unwrap().failed.push(format!("{}: {}", tr("Its disk isn't connected"), a.folder.display()));
                         continue;
                     }
-                    if let Some(id) = bring_back(&session, &set.data, &a, false, &peers, &snap).await {
+                    if let Some(id) = bring_back(&session, &set.data, &a, false, &peers, snap).await {
                         back.insert(id);
                         away.retain(|o| o.hash != a.hash);
                         save_away(&set.data, &away);
                         shown_away = away_items(&away);
                     }
                 }
-                Req::Resume(id) => {
+                Req::Resume(id, first) => {
                     if let Some(h) = session.get(id.into()) {
                         // Resumed by hand: shared again, if done.
                         was_done.insert(id, true);
-                        if let Err(e) = session.unpause(&h).await {
+                        if first {
+                            by_hand.retain(|h| *h != id);
+                            by_hand.insert(0, id);
+                        }
+                        // (Its turn comes below, at once if there's room.)
+                        if h.is_paused() {
+                            waiting.insert(h.info_hash().as_string());
+                        } else if let Err(e) = session.unpause(&h).await {
                             snap.lock().unwrap().failed.push(format!("{e:#}"));
                         }
                     }
@@ -593,8 +654,14 @@ async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, w
                     match session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await {
                         // (Done already: not news again.)
                         Ok(r) => {
-                            if let (Some(d), Some(h)) = (done, r.into_handle()) {
-                                was_done.insert(h.id(), d);
+                            if let Some(h) = r.into_handle() {
+                                if paused {
+                                    checked.insert(h.id());
+                                }
+                                if let Some(d) = done {
+                                    was_done.insert(h.id(), d);
+                                }
+                                by_hand.iter_mut().filter(|b| **b == id).for_each(|b| *b = h.id());
                             }
                         }
                         Err(e) => snap.lock().unwrap().failed.push(format!("{e:#}")),
@@ -608,24 +675,39 @@ async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, w
                         }
                         save_away(&set.data, &away);
                         shown_away = away_items(&away);
+                        if waiting.remove(&a.hash) {
+                            save_waiting(&set.data, &waiting);
+                        }
                     }
                 }
                 Req::Remove(id, files) => {
+                    by_hand.retain(|h| *h != id);
+                    if hash(id).is_some_and(|h| waiting.remove(&h)) {
+                        save_waiting(&set.data, &waiting);
+                    }
                     if let Err(e) = session.delete(id.into(), files).await {
                         snap.lock().unwrap().failed.push(format!("{e:#}"));
                     }
                     was_done.remove(&id);
                 }
                 Req::Set(s) => {
-                    seed = s.seed;
                     session.ratelimits.set_download_bps(limit(s.down));
                     session.ratelimits.set_upload_bps(limit(s.up));
+                    // (Not at each step on the way to the number wanted.)
+                    if s.connections != set.connections {
+                        anew = Some(std::time::Instant::now() + Duration::from_millis(1500));
+                    }
+                    set = s;
                 }
             }
         }
         if stop {
             session.stop().await;
-            return;
+            return None;
+        }
+        if anew.is_some_and(|t| std::time::Instant::now() >= t) && Arc::strong_count(&at_work) == 1 {
+            session.stop().await;
+            return Some(set);
         }
         // Set aside, their disk plugged in again: on as they were.
         ticks += 1;
@@ -633,6 +715,9 @@ async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, w
             for a in away.clone().into_iter().filter(|a| a.folder.exists()) {
                 if let Some(id) = bring_back(&session, &set.data, &a, a.paused, &peers, &snap).await {
                     back.insert(id);
+                    if a.paused {
+                        checked.insert(id);
+                    }
                     away.retain(|o| o.hash != a.hash);
                 }
             }
@@ -660,7 +745,7 @@ async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, w
                     if done && !first {
                         finished.push(i.name.clone());
                     }
-                    if done && !seed && i.state == State::Seeding && !first {
+                    if done && !set.seed && i.state == State::Seeding && !first {
                         to_pause.push(i.id);
                     }
                     if done {
@@ -673,9 +758,62 @@ async fn run(mut set: Settings, rx: Receiver<Req>, snap: Arc<Mutex<Snapshot>>, w
                 was_done.remove(&i.id);
             }
         }
-        for id in to_pause {
-            if let Some(h) = session.get(id.into()) {
+        for id in &to_pause {
+            if let Some(h) = session.get((*id).into()) {
                 let _ = session.pause(&h).await;
+            }
+        }
+        checked.retain(|id| items.iter().any(|i| i.id == *id && i.state == State::Starting));
+        // Whose turn it is: started by hand, then those with something to
+        // download, then those sharing; the older first.
+        let before = waiting.clone();
+        let mut turns: Vec<(usize, bool, usize, bool)> = Vec::new();
+        for i in &items {
+            let Some(h) = session.get(i.id.into()) else { continue };
+            let (key, paused) = (h.info_hash().as_string(), h.is_paused());
+            let done = i.total > 0 && i.done >= i.total;
+            if matches!(i.state, State::Error(_)) && !paused {
+                waiting.remove(&key);
+            } else if to_pause.contains(&i.id) || (paused && done && !set.seed && was_done.get(&i.id) != Some(&true)) {
+                // Downloaded, and not to be shared.
+                waiting.remove(&key);
+            } else if !paused || waiting.contains(&key) {
+                turns.push((by_hand.iter().position(|b| *b == i.id).unwrap_or(usize::MAX), done, i.id, paused));
+            }
+        }
+        turns.sort();
+        let room = if set.at_once == 0 { usize::MAX } else { set.at_once as usize };
+        let (go, wait) = turns.split_at(room.min(turns.len()));
+        for (.., id, paused) in wait {
+            if let Some(h) = session.get((*id).into()) {
+                waiting.insert(h.info_hash().as_string());
+                if !paused {
+                    let _ = session.pause(&h).await;
+                }
+            }
+        }
+        let mut starting = Vec::new();
+        for (.., id, paused) in go {
+            if *paused {
+                starting.push(*id);
+            }
+            if let Some(h) = session.get((*id).into()).filter(|_| !checked.contains(id)) {
+                waiting.remove(&h.info_hash().as_string());
+                if *paused {
+                    if let Err(e) = session.unpause(&h).await {
+                        snap.lock().unwrap().failed.push(format!("{e:#}"));
+                    }
+                }
+            }
+        }
+        if waiting != before {
+            save_waiting(&set.data, &waiting);
+        }
+        for i in &mut items {
+            if starting.contains(&i.id) {
+                i.state = State::Starting;
+            } else if matches!(i.state, State::Starting | State::Downloading | State::Paused) && hash(i.id).is_some_and(|h| waiting.contains(&h)) {
+                i.state = State::Queued;
             }
         }
         first = false;
@@ -792,6 +930,7 @@ pub fn state_line(t: &Item) -> String {
     match &t.state {
         State::Starting => format!("{} · {}", tr("Starting…"), size),
         State::Paused => format!("{} · {pct} · {size}", tr("Paused")),
+        State::Queued => format!("{} · {pct} · {size}", tr("Waiting for its turn")),
         State::Done => format!("{} · {size}", tr("Downloaded")),
         State::Error(e) => format!("{}: {e}", tr("Error")),
         State::Away => format!("{} · {pct} · {size} · {}", tr("Stopped: its disk isn't connected"), t.folder.display()),
@@ -835,8 +974,18 @@ pub fn limit_name(kib: u32) -> String {
 
 /// The next limit up or down from `kib`.
 pub fn step_limit(kib: u32, d: isize) -> u32 {
-    let i = LIMITS.iter().position(|l| *l >= kib).unwrap_or(LIMITS.len() - 1) as isize;
-    LIMITS[(i + d).rem_euclid(LIMITS.len() as isize) as usize]
+    step_in(&LIMITS, kib, d)
+}
+
+/// How many torrents at a time are offered (0: all), and how many
+/// connections for each. All of them together are what a home router has to
+/// bear: some stop taking new ones at a few hundred.
+pub const AT_ONCE: [u32; 9] = [0, 1, 2, 3, 4, 5, 8, 12, 20];
+pub const CONNECTIONS: [u32; 8] = [10, 20, 40, 60, 80, 128, 200, 400];
+
+pub fn step_in(offered: &[u32], now: u32, d: isize) -> u32 {
+    let i = offered.iter().position(|l| *l >= now).unwrap_or(offered.len() - 1) as isize;
+    offered[(i + d).rem_euclid(offered.len() as isize) as usize]
 }
 
 /// Where the session remembers its torrents.
@@ -863,6 +1012,21 @@ struct Away {
     folder: PathBuf,
     only: Option<Vec<usize>>,
     paused: bool,
+}
+
+/// The torrents waiting for their turn (by hash). The session remembers
+/// them as paused: this tells them from those paused by hand.
+fn load_waiting(data: &Path) -> std::collections::BTreeSet<String> {
+    std::fs::read_to_string(data.join("waiting.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn save_waiting(data: &Path, waiting: &std::collections::BTreeSet<String>) {
+    let (path, tmp) = (data.join("waiting.json"), data.join("waiting.json.tmp"));
+    if waiting.is_empty() {
+        let _ = std::fs::remove_file(path);
+    } else if serde_json::to_string(waiting).is_ok_and(|t| std::fs::write(&tmp, t).is_ok()) {
+        let _ = std::fs::rename(tmp, path);
+    }
 }
 
 fn load_away(data: &Path) -> Vec<Away> {
@@ -1005,7 +1169,7 @@ mod tests {
             let addr = s.listen_addr().unwrap();
             (s, t.as_bytes().unwrap().to_vec(), addr)
         });
-        let set = Settings { folder: base.join("dl"), down: 0, up: 0, seed: false, data: base.join("data"), local_only: true, peers: vec![addr] };
+        let set = Settings { folder: base.join("dl"), down: 0, up: 0, at_once: 0, connections: 40, seed: false, data: base.join("data"), local_only: true, peers: vec![addr] };
         let mut e = Engine::start(set, || {});
         let id = e.peek(Source::Bytes(bytes));
         let mut peek = None;
@@ -1069,7 +1233,7 @@ mod lock_tests {
     fn one_polka_at_a_time() {
         let base = std::env::temp_dir().join(format!("polka-torrent-lock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let set = Settings { folder: base.join("dl"), down: 0, up: 0, seed: false, data: base.join("data"), local_only: true, peers: vec![] };
+        let set = Settings { folder: base.join("dl"), down: 0, up: 0, at_once: 0, connections: 40, seed: false, data: base.join("data"), local_only: true, peers: vec![] };
         let until = |what: &str, ok: &dyn Fn() -> bool| {
             for _ in 0..400 {
                 if ok() {
@@ -1147,7 +1311,7 @@ mod away_tests {
         });
         let (mnt, disk) = (base.join("mnt"), base.join("mnt/disk"));
         std::fs::create_dir_all(&disk).unwrap();
-        let set = Settings { folder: base.join("dl"), down: 0, up: 0, seed: false, data: base.join("data"), local_only: true, peers: vec![addr] };
+        let set = Settings { folder: base.join("dl"), down: 0, up: 0, at_once: 0, connections: 40, seed: false, data: base.join("data"), local_only: true, peers: vec![addr] };
         let folder = disk.join("set");
         let e = Engine::start(set.clone(), || {});
         e.add(bytes, folder.clone(), None);
@@ -1182,6 +1346,156 @@ mod away_tests {
         assert!(!set.data.join("away.json").exists());
         let (fin, _) = e.take_news();
         assert!(fin.is_empty(), "not news again: {fin:?}");
+        drop(e);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::State::*;
+    use super::*;
+
+    fn wait<T>(what: &str, e: &Engine, mut f: impl FnMut(&[Item]) -> Option<T>) -> T {
+        for _ in 0..600 {
+            if let Some(v) = f(&e.items()) {
+                return v;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{what}: {:?}", e.items().iter().map(|i| (i.name.clone(), i.state.clone(), i.done, i.total)).collect::<Vec<_>>());
+    }
+
+    fn states(items: &[Item]) -> Vec<(&str, State)> {
+        let mut v: Vec<_> = items.iter().map(|i| (i.name.as_str(), i.state.clone())).collect();
+        v.sort_by_key(|s| s.0);
+        v
+    }
+
+    /// One at a time: the others wait, one started by hand goes first, who
+    /// waits is known after a restart, and all are done in the end.
+    #[test]
+    fn a_few_at_a_time() {
+        let base = std::env::temp_dir().join(format!("polka-queue-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (seeder, torrents, addr) = rt.block_on(async {
+            let opts = librqbit::SessionOptions {
+                dht: None,
+                disable_trackers: true,
+                disable_local_service_discovery: true,
+                persistence: None,
+                listen: Some(librqbit::ListenerOptions { listen_addr: ([127, 0, 0, 1], 0).into(), enable_upnp_port_forwarding: false, ..Default::default() }),
+                ..Default::default()
+            };
+            let s = librqbit::Session::new_with_opts(base.join("src"), opts).await.unwrap();
+            let mut all = Vec::new();
+            for (k, name) in ["a", "b", "c"].into_iter().enumerate() {
+                let file = base.join("src").join(name);
+                std::fs::write(&file, (0..600_000usize).map(|i| (i * (7 + k) % 251) as u8).collect::<Vec<_>>()).unwrap();
+                let (t, h) = s.create_and_serve_torrent(&file, librqbit::CreateTorrentOptions { name: None, trackers: vec![], piece_length: Some(16384) }).await.unwrap();
+                h.wait_until_initialized().await.unwrap();
+                all.push(t.as_bytes().unwrap().to_vec());
+            }
+            let addr = s.listen_addr().unwrap();
+            (s, all, addr)
+        });
+        // (Slow enough to be seen under way.)
+        let set = Settings { folder: base.join("dl"), down: 32, up: 0, at_once: 1, connections: 40, seed: true, data: base.join("data"), local_only: true, peers: vec![addr] };
+        let mut e = Engine::start(set.clone(), || {});
+        for (k, t) in torrents.iter().enumerate() {
+            e.add(t.clone(), base.join("dl"), None);
+            wait("added", &e, |i| (i.len() > k).then_some(()));
+        }
+        wait("one works", &e, |i| (states(i) == [("a", Downloading), ("b", Queued), ("c", Queued)]).then_some(()));
+        let id = |e: &Engine, n: &str| e.items().iter().find(|i| i.name == n).unwrap().id;
+        // Started by hand: ahead of the others. Paused: out of the queue.
+        e.resume(id(&e, "c"));
+        wait("c by hand", &e, |i| (states(i) == [("a", Queued), ("b", Queued), ("c", Downloading)]).then_some(()));
+        e.pause(id(&e, "a"));
+        wait("a paused", &e, |i| (states(i) == [("a", Paused), ("b", Queued), ("c", Downloading)]).then_some(()));
+        e.pause(id(&e, "c"));
+        wait("b's turn", &e, |i| (states(i) == [("a", Paused), ("b", Downloading), ("c", Paused)]).then_some(()));
+        e.resume(id(&e, "a"));
+        wait("b waits", &e, |i| (states(i) == [("a", Downloading), ("b", Queued), ("c", Paused)]).then_some(()));
+        // The connections changed: a session anew, the list as it was.
+        let kept = |i: &[Item]| states(i).iter().map(|s| s.0.to_string()).collect::<Vec<_>>() == ["a", "b", "c"] && matches!(states(i)[2].1, Paused) && states(i).iter().filter(|s| s.1 == Downloading).count() <= 1;
+        let mut quick = Settings { connections: 20, ..set.clone() };
+        e.set(quick.clone());
+        for _ in 0..80 {
+            let i = e.items();
+            assert!(kept(&i), "{:?}", states(&i));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Closed and opened again.
+        drop(e);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(load_waiting(&set.data).len() == 1);
+        quick.at_once = 1;
+        let mut e = Engine::start(quick.clone(), || {});
+        wait("as before", &e, |i| {
+            let s = states(i);
+            (s.len() == 3 && s.iter().filter(|s| s.1 == Queued).count() == 1 && s[2].1 == Paused).then_some(())
+        });
+        // (Peers aren't remembered: given again, as trackers would.)
+        for n in ["a", "b", "c"] {
+            e.remove(id(&e, n), false);
+        }
+        wait("removed", &e, |i| i.is_empty().then_some(()));
+        assert!(load_waiting(&set.data).is_empty());
+        // To the end: all three, one after another, then shared by turns.
+        quick.down = 0;
+        e.set(quick.clone());
+        for t in &torrents {
+            e.add(t.clone(), base.join("dl"), None);
+        }
+        wait("all done", &e, |i| {
+            assert!(i.iter().filter(|i| matches!(i.state, Downloading | Seeding)).count() <= 1, "{:?}", states(i));
+            (i.len() == 3 && i.iter().all(|i| i.finished())).then_some(())
+        });
+        wait("one shares", &e, |i| (i.iter().filter(|i| i.state == Seeding).count() == 1).then_some(()));
+        // No limit: all share.
+        e.set(Settings { at_once: 0, ..quick.clone() });
+        wait("all share", &e, |i| i.iter().all(|i| i.state == Seeding).then_some(()));
+        let _ = e.take_news();
+        // A session anew: what's done isn't news.
+        e.set(Settings { at_once: 0, connections: 10, ..quick.clone() });
+        std::thread::sleep(Duration::from_secs(4));
+        wait("still share", &e, |i| (i.len() == 3 && i.iter().all(|i| i.state == Seeding)).then_some(()));
+        let (fin, failed) = e.take_news();
+        assert!(fin.is_empty() && failed.is_empty(), "{fin:?} {failed:?}");
+        drop(e);
+        drop(seeder);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Hundreds of peers that never answer: no more connections than set,
+    /// those being made and all torrents counted.
+    #[test]
+    fn no_more_connections_than_set() {
+        let base = std::env::temp_dir().join(format!("polka-conn-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        let silent = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let peers = (1..=200u8).map(|n| std::net::SocketAddr::from(([127, 0, 1, n], port))).collect();
+        let open = Arc::new(Mutex::new(Vec::new()));
+        let o2 = open.clone();
+        std::thread::spawn(move || silent.incoming().flatten().for_each(|c| o2.lock().unwrap().push(c)));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let set = Settings { folder: base.join("dl"), down: 0, up: 0, at_once: 2, connections: 10, seed: true, data: base.join("data"), local_only: true, peers };
+        let e = Engine::start(set, || {});
+        for name in ["a", "b", "c"] {
+            let file = base.join("src").join(name);
+            std::fs::write(&file, name.repeat(50_000)).unwrap();
+            let t = rt.block_on(async { librqbit::create_torrent(&file, Default::default(), &librqbit::spawn_utils::BlockingSpawner::new(1)).await }).unwrap();
+            e.add(t.as_bytes().unwrap().to_vec(), base.join("dl"), None);
+        }
+        wait("two work", &e, |i| (i.iter().filter(|i| i.state == Downloading).count() == 2).then_some(()));
+        // (Given up on after ten seconds: till then none is closed.)
+        std::thread::sleep(Duration::from_secs(4));
+        assert_eq!(open.lock().unwrap().len(), 20);
         drop(e);
         let _ = std::fs::remove_dir_all(&base);
     }

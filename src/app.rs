@@ -514,6 +514,7 @@ pub enum Cmd {
     /// A torrent of the page's list paused or resumed, its files shown,
     /// removed (with its files, or not).
     TorrentToggle(usize),
+    TorrentPause(usize),
     TorrentReveal(usize),
     TorrentRemove(usize, bool),
     TermNew,
@@ -1229,7 +1230,7 @@ pub fn settings_items(cat: usize) -> Vec<SItem> {
         }
         6 => [trow::SCHEME, trow::FONT, trow::SIZE, trow::SHELL, trow::CURSOR, trow::SCROLLBACK, trow::HERE].iter().map(|r| SItem::Term(*r)).collect(),
         7 => crate::status::FIGURES.iter().map(|f| SItem::Status(*f)).collect(),
-        8 => rows(&[row::T_ON, row::T_FOLDER, row::T_DOWN, row::T_UP, row::T_SEED, row::T_AUTO]),
+        8 => rows(&[row::T_ON, row::T_FOLDER, row::T_DOWN, row::T_UP, row::T_ONCE, row::T_CONN, row::T_SEED, row::T_AUTO]),
         9 => rows(&[row::FAN_ON, row::FAN_STICK, row::FAN_THEME, row::FAN_LENGTH, row::FAN_SIZE, row::FAN_REACH, row::FAN_LINGER, row::FAN_ANIM]),
         _ => vec![SItem::Versions, SItem::Page],
     }
@@ -1341,6 +1342,9 @@ pub mod row {
     pub const PAGES_SIDE: usize = 46;
     pub const DUAL_TABS: usize = 47;
     pub const KEEP_TABS: usize = 48;
+    // Torrents at a time, connections of each.
+    pub const T_ONCE: usize = 49;
+    pub const T_CONN: usize = 50;
 }
 
 /// "Open in Polka" kinds, in the settings' order.
@@ -4402,7 +4406,7 @@ impl App {
                         };
                         self.settings_toggle_open(chip);
                     }
-                    row::VOLUMES | row::WEB_IMAGES | row::PASSWORDS | row::INSTALL | row::REMEMBER_RIGHT | row::FOLD_ADDR | row::DUAL_PAGES | row::PAGES_SIDE | row::DUAL_TABS | row::KEEP_TABS | row::PAD_HINTS | row::TOUCH_OPEN | row::TITLEBAR | row::WIN_STYLE | row::WIN_SIDE | row::WIN_ORDER | row::TABS_ALIGN | row::TYPE_FILTER | row::TYPE_HOP | row::LENS | row::T_ON | row::T_FOLDER | row::T_DOWN | row::T_UP | row::T_SEED | row::T_AUTO | row::MENU_STYLE | row::FAN_ON | row::FAN_STICK | row::FAN_ANIM | row::FAN_THEME => self.settings_step(row, 0.0),
+                    row::VOLUMES | row::WEB_IMAGES | row::PASSWORDS | row::INSTALL | row::REMEMBER_RIGHT | row::FOLD_ADDR | row::DUAL_PAGES | row::PAGES_SIDE | row::DUAL_TABS | row::KEEP_TABS | row::PAD_HINTS | row::TOUCH_OPEN | row::TITLEBAR | row::WIN_STYLE | row::WIN_SIDE | row::WIN_ORDER | row::TABS_ALIGN | row::TYPE_FILTER | row::TYPE_HOP | row::LENS | row::T_ON | row::T_FOLDER | row::T_DOWN | row::T_UP | row::T_ONCE | row::T_CONN | row::T_SEED | row::T_AUTO | row::MENU_STYLE | row::FAN_ON | row::FAN_STICK | row::FAN_ANIM | row::FAN_THEME => self.settings_step(row, 0.0),
                     row::TOOLBARS => self.overlay = Some(Overlay::Toolbars),
                     row::PLACES => self.overlay = Some(Overlay::Places(crate::sidebar::PlacesDlg { cursor: 0, scrolled: None })),
                     row::LAYOUTS => {
@@ -4686,6 +4690,8 @@ impl App {
             }
             row::T_DOWN => self.cfg.torrent.down = crate::torrents::step_limit(self.cfg.torrent.down, if d < 0.0 { -1 } else { 1 }),
             row::T_UP => self.cfg.torrent.up = crate::torrents::step_limit(self.cfg.torrent.up, if d < 0.0 { -1 } else { 1 }),
+            row::T_ONCE => self.cfg.torrent.at_once = crate::torrents::step_in(&crate::torrents::AT_ONCE, self.cfg.torrent.at_once, if d < 0.0 { -1 } else { 1 }),
+            row::T_CONN => self.cfg.torrent.connections = crate::torrents::step_in(&crate::torrents::CONNECTIONS, self.cfg.torrent.connections, if d < 0.0 { -1 } else { 1 }),
             row::T_SEED => self.cfg.torrent.seed = !self.cfg.torrent.seed,
             row::T_AUTO => self.cfg.torrent.autostart = !self.cfg.torrent.autostart,
             row::LENS => self.cfg.lens = if d < 0.0 { (self.cfg.lens + 2) % 3 } else { (self.cfg.lens + 1) % 3 },
@@ -5186,7 +5192,7 @@ impl App {
             | Cmd::UsageReal
             | Cmd::UsageStart
             | Cmd::UsageClose => self.usage_cmd(cmd),
-            Cmd::TorrentsOpen | Cmd::TorrentsClose | Cmd::TorrentMagnet | Cmd::TorrentToggle(_) | Cmd::TorrentReveal(_) | Cmd::TorrentRemove(..) => self.torrents_cmd(cmd),
+            Cmd::TorrentsOpen | Cmd::TorrentsClose | Cmd::TorrentMagnet | Cmd::TorrentToggle(_) | Cmd::TorrentPause(_) | Cmd::TorrentReveal(_) | Cmd::TorrentRemove(..) => self.torrents_cmd(cmd),
             Cmd::TermOpen(_)
             | Cmd::TermNew
             | Cmd::TermCloseTab(_)

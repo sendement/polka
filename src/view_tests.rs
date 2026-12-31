@@ -8355,6 +8355,19 @@ fn torrents_screens() {
     shot(&mut h, "tr4-settings");
     press(&mut h, &[Action::Left]);
     assert_eq!(h.state().cfg.torrent.down, 0);
+    // How many at a time, and the connections of each.
+    for (row, get) in [(crate::app::row::T_ONCE, (|t| t.at_once) as fn(&crate::config::TorrentPrefs) -> u32), (crate::app::row::T_CONN, |t| t.connections)] {
+        if let Some(Overlay::Settings(st)) = h.state_mut().overlay.as_mut() {
+            st.go_to_row(row);
+        }
+        let was = get(&h.state().cfg.torrent);
+        press(&mut h, &[Action::Right]);
+        assert!(get(&h.state().cfg.torrent) > was);
+        press(&mut h, &[Action::Left]);
+        assert_eq!(get(&h.state().cfg.torrent), was);
+    }
+    settle(&mut h);
+    shot(&mut h, "tr5-limits");
     // Off: no page, no sidebar entry; .torrent files go elsewhere.
     if let Some(Overlay::Settings(st)) = h.state_mut().overlay.as_mut() {
         st.go_to_row(crate::app::row::T_ON);

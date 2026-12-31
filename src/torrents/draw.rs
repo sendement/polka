@@ -122,8 +122,8 @@ pub fn draw(ui: &mut Ui, items: &[Item], cursor: usize, error: Option<&str>, foc
             if button(ui, "↗", &["folder-open", "document-open-folder", "folder"], tr("Show in folder")) {
                 act = Some(Act::Reveal(i));
             }
-            let paused = matches!(t.state, State::Paused | State::Done | State::Error(_) | State::Away);
-            if button(ui, if paused { "▶" } else { "⏸" }, &[], if paused { tr("Resume") } else { tr("Pause") }) {
+            let paused = t.stopped();
+            if button(ui, if paused { "▶" } else { "⏸" }, &[], t.button()) {
                 act = Some(Act::Toggle(i));
             }
             // Name, a bar, how it's doing.
@@ -135,7 +135,7 @@ pub fn draw(ui: &mut Ui, items: &[Item], cursor: usize, error: Option<&str>, foc
             ui.painter().rect_filled(bar, 3.0, vis.extreme_bg_color);
             let fill = match t.state {
                 State::Error(_) | State::Away => vis.error_fg_color,
-                State::Paused | State::Done => vis.weak_text_color(),
+                State::Paused | State::Queued | State::Done => vis.weak_text_color(),
                 State::Seeding => Color32::from_rgb(0x4c, 0xaf, 0x50),
                 _ => vis.selection.bg_fill,
             };

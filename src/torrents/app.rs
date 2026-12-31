@@ -181,8 +181,10 @@ impl App {
         let mut items: Vec<MenuItem> = Vec::new();
         let title = items_now.get(i).map_or_else(|| tr("Torrents").to_string(), |t| t.name.clone());
         if let Some(t) = items_now.get(i) {
-            let paused = t.stopped();
-            items.push(item(if paused { tr("Resume") } else { tr("Pause") }, Cmd::TorrentToggle(i)));
+            items.push(item(t.button(), Cmd::TorrentToggle(i)));
+            if t.state == State::Queued {
+                items.push(item(tr("Pause"), Cmd::TorrentPause(i)));
+            }
             items.push(item(tr("Show in folder"), Cmd::TorrentReveal(i)));
             items.push(item(tr("Remove from the list"), Cmd::TorrentRemove(i, false)));
             // (Its disk away: its files can't be reached.)
@@ -216,6 +218,11 @@ impl App {
                 self.torrent_cursor = i;
                 let (Some(t), Some(e)) = (items.get(i), self.torrents.as_ref()) else { return };
                 e.toggle(t);
+            }
+            Cmd::TorrentPause(i) => {
+                if let (Some(id), Some(e)) = (id(i), self.torrents.as_ref()) {
+                    e.pause(id);
+                }
             }
             Cmd::TorrentReveal(i) => {
                 let Some(t) = items.get(i) else { return };
