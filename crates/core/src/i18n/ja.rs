@@ -489,6 +489,7 @@ pub const T: &[(&str, &str)] = &[
     ("Password required", "パスワードが必要です"),
     ("Password for", "パスワード："),
     ("install 7zip for encrypted 7z/rar", "暗号化された 7z/rar には 7zip をインストールしてください"),
+    ("install 7zip to unpack this archive", "このアーカイブの展開には 7zip をインストールしてください"),
     ("Choose a picture for", "画像を選択："),
     ("Choose", "選択"),
     ("Choose a picture (png, svg, jpg…)", "画像を選択してください（png、svg、jpg…）"),

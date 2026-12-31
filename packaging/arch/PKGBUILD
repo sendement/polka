@@ -27,7 +27,7 @@ optdepends=(
   'udisks2: mounting, unmounting and ejecting drives from the sidebar'
   'noto-fonts-cjk: Chinese, Japanese and Korean text'
   'ffmpeg: video player and thumbnails; Opus, WMA, APE and other audio formats'
-  '7zip: password-protected 7z and rar archives'
+  '7zip: password-protected 7z and rar archives, and those libarchive cannot unpack'
   'papirus-icon-theme: a complete icon theme, if yours lacks mime icons'
   'innoextract: unpacking Inno Setup installers and repacks'
   'wine: unpacking repacks (FitGirl, DODI…)'

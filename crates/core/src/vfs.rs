@@ -429,12 +429,83 @@ fn run_7z(archive: &Path, args: &[&std::ffi::OsStr]) -> std::io::Result<String> 
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|e| std::io::Error::other(format!("7z: {e} ({})", crate::i18n::tr("install 7zip for encrypted 7z/rar"))))?;
+        .map_err(no_7z)?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    result_7z(archive, text, out.status)
+}
+
+fn no_7z(e: std::io::Error) -> std::io::Error {
+    std::io::Error::other(format!("7z: {e} ({})", crate::i18n::tr("install 7zip for encrypted 7z/rar")))
+}
+
+/// `run_7z` telling how far it is, in percent, a few times a second;
+/// `false` from `progress` stops it.
+fn run_7z_watched(archive: &Path, args: &[&std::ffi::OsStr], progress: &mut dyn FnMut(u64) -> bool) -> std::io::Result<()> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // The percents go to stdout, each written over the last with \x08.
+    let mut child = std::process::Command::new("7z")
+        .arg("-bsp1")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(no_7z)?;
+    let (mut stdout, mut stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let percent = AtomicU64::new(0);
+    let (text, status, cancelled) = std::thread::scope(|s| {
+        let out = s.spawn(|| {
+            let (mut all, mut buf) = (Vec::new(), [0u8; 4096]);
+            while let Ok(n @ 1..) = stdout.read(&mut buf) {
+                all.extend_from_slice(&buf[..n]);
+                let tail = &all[all.len().saturating_sub(4096)..];
+                if let Some(p) = last_percent(tail) {
+                    percent.store(p, Ordering::Relaxed);
+                }
+            }
+            all
+        });
+        let err = s.spawn(|| {
+            let mut all = Vec::new();
+            let _ = stderr.read_to_end(&mut all);
+            all
+        });
+        let mut cancelled = false;
+        let status = loop {
+            match child.try_wait() {
+                Ok(None) => {}
+                r => break r,
+            }
+            if !cancelled && !progress(percent.load(Ordering::Relaxed)) {
+                cancelled = true;
+                let _ = child.kill();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let (out, err) = (out.join().unwrap(), err.join().unwrap());
+        (String::from_utf8_lossy(&out).into_owned() + "\n" + &String::from_utf8_lossy(&err), status, cancelled)
+    });
+    if cancelled {
+        return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+    }
+    let status = status?.ok_or_else(|| std::io::Error::other("7z"))?;
+    result_7z(archive, text.replace(['\u{8}', '\r'], "\n"), status).map(|_| ())
+}
+
+/// The last "NN%" in what 7z printed.
+fn last_percent(out: &[u8]) -> Option<u64> {
+    let end = out.iter().rposition(|b| *b == b'%')?;
+    let start = out[..end].iter().rposition(|b| !b.is_ascii_digit()).map_or(0, |i| i + 1);
+    std::str::from_utf8(&out[start..end]).ok()?.parse().ok().filter(|p| *p <= 100)
+}
+
+fn result_7z(archive: &Path, text: String, status: std::process::ExitStatus) -> std::io::Result<String> {
     if text.contains("Wrong password") {
         return Err(need(archive, true));
     }
-    if !out.status.success() {
+    if !status.success() {
         let err = text.lines().filter(|l| l.contains("ERROR")).collect::<Vec<_>>().join("; ");
         return Err(std::io::Error::other(format!("7z: {}", if err.is_empty() { "failed" } else { &err })));
     }
@@ -470,7 +541,7 @@ fn headers_7z(archive: &Path, pw: &str) -> std::io::Result<Vec<(String, u32, u64
 
 /// Extract with the 7z tool into `dest`, with the same "each item lands
 /// under its own name" layout as `extract`.
-fn extract_7z(archive: &Path, items: &[String], dest: &Path, pw: &str) -> std::io::Result<()> {
+fn extract_7z(archive: &Path, items: &[String], dest: &Path, pw: &str, progress: &mut dyn FnMut(u64) -> bool) -> std::io::Result<()> {
     let stage = dest.join(format!(".polka-7z-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage)?;
@@ -483,7 +554,8 @@ fn extract_7z(archive: &Path, items: &[String], dest: &Path, pw: &str) -> std::i
         if !whole {
             args.extend(roots.iter().map(|r| std::ffi::OsStr::new(r.as_str())));
         }
-        run_7z(archive, &args)?;
+        let total: u64 = items.iter().map(|i| crate::ops::archive_subtree_size(archive, i)).sum();
+        run_7z_watched(archive, &args, &mut |percent| progress(total / 100 * percent))?;
         // libarchive may have left empty dirs / files before giving up on
         // the encrypted data: 7z's output replaces them.
         if whole {
@@ -657,21 +729,64 @@ fn libc_s_ifmt() -> u32 {
 /// Each item lands directly in `dest` under its own name, with its subtree.
 /// `progress` gets the number of bytes written so far; returning `false`
 /// cancels.
-pub fn extract(archive: &Path, items: &[String], dest: &Path, progress: impl FnMut(u64) -> bool) -> std::io::Result<()> {
+pub fn extract(archive: &Path, items: &[String], dest: &Path, mut progress: impl FnMut(u64) -> bool) -> std::io::Result<()> {
     if crate::volumes::is_rar_set(archive) {
-        return with_rar_set(archive, |pw| extract_7z(archive, items, dest, pw));
+        return with_rar_set(archive, |pw| extract_7z(archive, items, dest, pw, &mut progress));
     }
     crate::archive_rw::utf8_locale();
     let pw = password(archive);
-    match extract_libarchive(archive, items, dest, progress, pw.as_deref()) {
-        Ok(()) => Ok(()),
-        Err(e) => match (classify(&e.to_string()), pw) {
-            (Some(Encrypted::Passphrase), pw) => Err(need(archive, pw.is_some())),
-            (Some(Encrypted::Unsupported), Some(pw)) => extract_7z(archive, items, dest, &pw),
-            (Some(Encrypted::Unsupported), None) => Err(need(archive, false)),
-            (None, _) => Err(e),
-        },
+    let mut made = Vec::new();
+    let mut reached = 0;
+    let r = extract_libarchive(archive, items, dest, |n| { reached = n; progress(n) }, pw.as_deref(), &mut made);
+    let e = match r {
+        Ok(()) => return Ok(()),
+        Err(Failed::Other(e)) => return Err(e),
+        Err(Failed::Reading(e)) => e,
+    };
+    match (classify(&e.to_string()), pw) {
+        (Some(Encrypted::Passphrase), pw) => Err(need(archive, pw.is_some())),
+        (Some(Encrypted::Unsupported), Some(pw)) => extract_7z(archive, items, dest, &pw, &mut progress),
+        (Some(Encrypted::Unsupported), None) => Err(need(archive, false)),
+        (None, pw) if known_to_7z(archive) => {
+            if !crate::convert::has("7z") {
+                return Err(std::io::Error::other(format!("{e} ({})", crate::i18n::tr("install 7zip to unpack this archive"))));
+            }
+            crate::log::line(format!("{}: {e}; trying 7z", archive.display()));
+            // What's unpacked so far would take the room 7z needs.
+            for f in made {
+                let _ = std::fs::remove_file(f);
+            }
+            // (The bar waits where it stopped, not going back.)
+            extract_7z(archive, items, dest, pw.as_deref().unwrap_or(NO_PASSWORD), &mut |n| progress(n.max(reached))).map_err(|e7| {
+                // 7z couldn't either: a damaged archive, most likely.
+                if e7.kind() == std::io::ErrorKind::Interrupted || need_password(&e7).is_some() { e7 } else { std::io::Error::other(format!("{e}; {e7}")) }
+            })
+        }
+        (None, _) => Err(e),
     }
+}
+
+/// Why libarchive stopped: the archive itself, or anything else (the disk,
+/// a cancel), where another unpacker wouldn't help.
+enum Failed {
+    Reading(std::io::Error),
+    Other(std::io::Error),
+}
+
+impl From<std::io::Error> for Failed {
+    fn from(e: std::io::Error) -> Self {
+        Failed::Other(e)
+    }
+}
+
+/// rar, 7z and zip hold things libarchive can't read and 7z can: old RAR's
+/// filters ("RAR VM"), folders with data of their own, Deflate64. (Not
+/// tar.gz and the like: 7z would unpack only the tar.)
+fn known_to_7z(archive: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 6];
+    crate::volumes::open(archive).is_ok_and(|mut f| f.read_exact(&mut head).is_ok())
+        && [&b"Rar!"[..], b"7z\xbc\xaf\x27\x1c", b"PK\x03\x04"].iter().any(|m| head.starts_with(m))
 }
 
 fn extract_libarchive(
@@ -680,7 +795,8 @@ fn extract_libarchive(
     dest: &Path,
     mut progress: impl FnMut(u64) -> bool,
     pw: Option<&str>,
-) -> std::io::Result<()> {
+    made: &mut Vec<PathBuf>,
+) -> Result<(), Failed> {
     // Map item prefix -> length of its parent part (stripped on output).
     let roots: Vec<(String, usize)> = items
         .iter()
@@ -707,7 +823,7 @@ fn extract_libarchive(
     if let Some(pw) = pw {
         builder = builder.with_password(compress_tools::ArchivePassword::new(pw).map_err(io_err)?);
     }
-    let mut iter = builder.build().map_err(io_err)?;
+    let mut iter = builder.build().map_err(|e| Failed::Reading(io_err(e)))?;
 
     let mut written = 0u64;
     let mut out: Option<File> = None;
@@ -734,6 +850,7 @@ fn extract_libarchive(
                         std::fs::create_dir_all(p)?;
                     }
                     out = Some(File::create(&target)?);
+                    made.push(target.clone());
                     pending_mode = st.st_mode & 0o777;
                     out_path = target;
                 }
@@ -743,7 +860,7 @@ fn extract_libarchive(
                     f.write_all(&chunk)?;
                     written += chunk.len() as u64;
                     if !progress(written) {
-                        return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+                        return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled").into());
                     }
                 }
             }
@@ -752,7 +869,7 @@ fn extract_libarchive(
                     let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(pending_mode));
                 }
             }
-            ArchiveContents::Err(e) => return Err(io_err(e)),
+            ArchiveContents::Err(e) => return Err(Failed::Reading(io_err(e))),
         }
     }
     Ok(())
@@ -993,6 +1110,56 @@ mod password_tests {
             assert_eq!(std::fs::read_to_string(d.join("sub/b.txt")).unwrap(), "deep", "{a:?}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What libarchive can't read (Deflate64 here; old RAR's filters in
+    /// life) is unpacked by 7z, with the progress going on; a damaged
+    /// archive still fails, and a cancel stays a cancel.
+    #[test]
+    fn libarchive_gives_up() {
+        if std::process::Command::new("7z").arg("i").output().is_err() {
+            eprintln!("7z not installed, skipping");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("polka-d64-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/sub")).unwrap();
+        let big: String = (0..200_000).map(|i| format!("{} ", i * 7919 % 10007)).collect();
+        std::fs::write(dir.join("src/a.txt"), &big).unwrap();
+        std::fs::write(dir.join("src/sub/b.txt"), &big).unwrap();
+        for a in [make(&dir, "d64.zip", &["-tzip", "-mm=Deflate64"]), make(&dir, "d64.7z", &["-m0=Deflate64"])] {
+            let out = dir.join(format!("out-{}", a.file_name().unwrap().to_string_lossy()));
+            std::fs::create_dir_all(&out).unwrap();
+            assert!(matches!(extract_libarchive(&a, &["src".into()], &out, |_| true, None, &mut Vec::new()), Err(Failed::Reading(_))), "{a:?}: libarchive reads it now");
+            let mut seen = Vec::new();
+            extract(&a, &["src".into()], &out, |n| { seen.push(n); true }).unwrap();
+            assert_eq!(std::fs::read_to_string(out.join("src/sub/b.txt")).unwrap(), big, "{a:?}");
+            assert!(!seen.is_empty() && seen.is_sorted(), "{seen:?}");
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "leftovers");
+            assert_eq!(read(&a, "src/a.txt").unwrap(), big);
+            let e = extract(&a, &["src".into()], &out, |_| false).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::Interrupted, "{e}");
+            // A byte of the data changed.
+            let mut bytes = std::fs::read(&a).unwrap();
+            let mid = bytes.len() / 3;
+            bytes[mid] ^= 0x55;
+            let bad = dir.join(format!("bad-{}", a.file_name().unwrap().to_string_lossy()));
+            std::fs::write(&bad, bytes).unwrap();
+            let e = extract(&bad, &["src".into()], &out, |_| true).unwrap_err();
+            assert!(need_password(&e).is_none() && e.to_string().contains("7z"), "{e}");
+        }
+        assert_eq!(last_percent(b"  5%\x08\x08\x08\x08 42% 12 - a"), Some(42));
+        assert_eq!(last_percent(b"nothing"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A real archive (POLKA_ARCHIVE) unpacked whole into POLKA_OUT.
+    #[test]
+    #[ignore]
+    fn real_archive() {
+        let (a, out) = (PathBuf::from(std::env::var("POLKA_ARCHIVE").unwrap()), PathBuf::from(std::env::var("POLKA_OUT").unwrap()));
+        std::fs::create_dir_all(&out).unwrap();
+        extract(&a, &[String::new()], &out, |_| true).unwrap();
     }
 
     fn compress(sources: Vec<PathBuf>, out: &Path, opts: crate::ops::CompressOpts) {

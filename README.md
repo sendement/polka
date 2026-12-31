@@ -21,7 +21,8 @@ renaming via an on-screen keyboard. Keyboard and mouse work too.
 - List and grid views, dual-pane mode: each side shows a tab of its own (marked L and R), and
   switching tabs moves only the active side; the right pane opens where it was (a setting)
 - Archives work like folders (libarchive): browse zip, 7z, rar, tar.*, iso…; copy, move, rename,
-  delete and create folders inside zip, 7z and tar.* (rar/iso are read-only)
+  delete and create folders inside zip, 7z and tar.* (rar/iso are read-only). What libarchive can't
+  unpack (old RAR filters, Deflate64) goes through `7z`
 - Built-in archiver: zip, tar.zst, tar.gz, tar.xz; smart extract
 - Windows installers unpacked without running them: Inno Setup (`innoextract`), NSIS, MSI,
   cabinets and self-extracting 7z/RAR/zip (`7z`, `msiextract`), InstallShield (`unshield`).

@@ -489,6 +489,7 @@ pub const T: &[(&str, &str)] = &[
     ("Password required", "需要密码"),
     ("Password for", "密码："),
     ("install 7zip for encrypted 7z/rar", "加密的 7z/rar 需要安装 7zip"),
+    ("install 7zip to unpack this archive", "解压此压缩包需要安装 7zip"),
     ("Choose a picture for", "选择图片用于"),
     ("Choose", "选择"),
     ("Choose a picture (png, svg, jpg…)", "选择一张图片（png、svg、jpg…）"),

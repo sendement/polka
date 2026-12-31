@@ -1159,7 +1159,7 @@ fn roll_back(job: &Job) {
     job.rolled_back.store(ok, Ordering::Relaxed);
 }
 
-fn archive_subtree_size(archive: &Path, inner: &str) -> u64 {
+pub(crate) fn archive_subtree_size(archive: &Path, inner: &str) -> u64 {
     let Ok(idx) = vfs::archive_index(archive) else { return 0 };
     fn walk(idx: &vfs::ArchiveIndex, dir: &str) -> u64 {
         idx.dirs.get(dir).map_or(0, |es| {

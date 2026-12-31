@@ -489,6 +489,7 @@ pub const T: &[(&str, &str)] = &[
     ("Password required", "पासवर्ड चाहिए"),
     ("Password for", "पासवर्ड:"),
     ("install 7zip for encrypted 7z/rar", "एन्क्रिप्टेड 7z/rar के लिए 7zip इंस्टॉल करें"),
+    ("install 7zip to unpack this archive", "इस आर्काइव को खोलने के लिए 7zip इंस्टॉल करें"),
     ("Choose a picture for", "तस्वीर चुनें:"),
     ("Choose", "चुनें"),
     ("Choose a picture (png, svg, jpg…)", "तस्वीर चुनें (png, svg, jpg…)"),
